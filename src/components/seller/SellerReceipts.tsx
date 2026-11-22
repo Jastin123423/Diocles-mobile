@@ -1,8 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Receipt, Printer, ArrowRight, CheckCircle2, Calendar } from 'lucide-react';
+import { Search, Receipt, FileDown, ArrowRight, CheckCircle2, Calendar } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { SalesService } from '../../services/salesService';
-import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import {
+  formatCurrency,
+  formatDateTime,
+  toEATYMD,
+  getEATDateOffsetYMD,
+  getEATMonthStartYMD,
+} from '../../utils/formatters';
 
 type DatePreset = 'TODAY' | 'WEEK' | 'MONTH' | 'CUSTOM';
 
@@ -17,31 +23,20 @@ export const SellerReceipts: React.FC = () => {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
-  // ---------- Date helpers ----------
-  const toYMD = (d: Date): string => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
-
+  // ---------- Date helpers (East Africa Time, UTC+3) ----------
   const computePresetRange = (
     preset: DatePreset
   ): { start: string; end: string } | null => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const todayStr = toEATYMD();
 
     if (preset === 'TODAY') {
-      return { start: toYMD(today), end: toYMD(today) };
+      return { start: todayStr, end: todayStr };
     }
     if (preset === 'WEEK') {
-      const start = new Date(today);
-      start.setDate(start.getDate() - 6);
-      return { start: toYMD(start), end: toYMD(today) };
+      return { start: getEATDateOffsetYMD(-6), end: todayStr };
     }
     if (preset === 'MONTH') {
-      const start = new Date(today.getFullYear(), today.getMonth(), 1);
-      return { start: toYMD(start), end: toYMD(today) };
+      return { start: getEATMonthStartYMD(), end: todayStr };
     }
     return null; // CUSTOM
   };
@@ -135,11 +130,11 @@ export const SellerReceipts: React.FC = () => {
     >
       <div className="mb-5 pb-4 border-b border-slate-800">
         <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-          Receipt Lookup & Reprint
+          Receipt Lookup & PDF Download
         </h2>
         <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
-          Search receipt by unique transaction number or select recent sales to view/reprint
-          thermal slips
+          Search receipt by unique transaction number or select recent sales to view and download
+          PDF slips
         </p>
       </div>
 
@@ -192,8 +187,8 @@ export const SellerReceipts: React.FC = () => {
               onClick={() => showReceipt(searchedSale)}
               className="w-full flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-xs font-bold text-white shadow transition"
             >
-              <Printer className="w-4 h-4" />
-              <span>Preview & Print</span>
+              <FileDown className="w-4 h-4" />
+              <span>Preview & Download PDF</span>
             </button>
           </div>
         )}
@@ -253,7 +248,7 @@ export const SellerReceipts: React.FC = () => {
       {/* Quick Access List */}
       <div>
         <h3 className="text-sm font-bold text-white mb-3">
-          Recent Receipts ({getPeriodLabel()}) — Available for Reprint
+          Recent Receipts ({getPeriodLabel()}) — Available as PDF
         </h3>
 
         {recentSales.length === 0 ? (
@@ -285,10 +280,10 @@ export const SellerReceipts: React.FC = () => {
 
                 <button
                   onClick={() => showReceipt(sale)}
-                  className="w-full flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-xs font-semibold text-slate-200 border border-slate-700 transition"
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-xs font-semibold text-slate-200 border border-slate-700 transition"
                 >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Reprint</span>
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>View / PDF</span>
                 </button>
               </div>
             ))}

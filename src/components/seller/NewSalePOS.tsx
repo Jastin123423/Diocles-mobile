@@ -24,7 +24,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { SalesService } from '../../services/salesService';
 import { Product, PaymentMethod } from '../../types';
-import { formatCurrency, toLocalYMD } from '../../utils/formatters';
+import { formatCurrency, toEATYMD, getEATDateOffsetYMD } from '../../utils/formatters';
 import { ProductThumbnail } from '../common/ProductThumbnail';
 import { ProductImageViewerModal } from '../common/ProductImageViewerModal';
 
@@ -55,6 +55,7 @@ interface CartItem {
 export const NewSalePOS: React.FC = () => {
   const { currentUser, dbState, addToast, showReceipt, sellerColor, selectedShopId, currentShop } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
+  const [cartSearchQuery, setCartSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [barcodeInput, setBarcodeInput] = useState('');
   const [showMobileBarcode, setShowMobileBarcode] = useState(false);
@@ -68,14 +69,10 @@ export const NewSalePOS: React.FC = () => {
   const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
   const [isViewerOpen, setIsViewerOpen] = useState(false);
 
-  // Sale date selector (defaults to today; allows recording past-date sales)
-  const todayYMD = toLocalYMD(new Date());
-  const yesterdayYMD = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    return toLocalYMD(d);
-  }, [todayYMD]);
-  const [saleDate, setSaleDate] = useState<string>(() => toLocalYMD(new Date()));
+  // Sale date selector (defaults to today in East Africa Time; allows recording past-date sales)
+  const todayYMD = toEATYMD(new Date());
+  const yesterdayYMD = useMemo(() => getEATDateOffsetYMD(-1), [todayYMD]);
+  const [saleDate, setSaleDate] = useState<string>(() => toEATYMD(new Date()));
   const [showDatePicker, setShowDatePicker] = useState(false);
 
   const isBackdated = saleDate < todayYMD;
@@ -86,7 +83,8 @@ export const NewSalePOS: React.FC = () => {
     if (ymd === yesterdayYMD) return 'Yesterday';
     const [y, m, d] = ymd.split('-').map(Number);
     if (!y || !m || !d) return ymd;
-    return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+    return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {
+      timeZone: 'UTC',
       month: 'short',
       day: 'numeric',
     });
@@ -95,7 +93,8 @@ export const NewSalePOS: React.FC = () => {
   const formatSaleDateFull = (ymd: string) => {
     const [y, m, d] = ymd.split('-').map(Number);
     if (!y || !m || !d) return ymd;
-    return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+    return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {
+      timeZone: 'UTC',
       weekday: 'short',
       month: 'short',
       day: 'numeric',
@@ -180,6 +179,38 @@ export const NewSalePOS: React.FC = () => {
       return a.name.localeCompare(b.name);
     });
   }, [products, selectedCategory, searchQuery, salesCountMap]);
+
+  // In-cart quick-add search results (allows adding products without closing the cart)
+  const cartSearchResults = useMemo(() => {
+    const q = cartSearchQuery.toLowerCase().trim();
+    if (!q) return [];
+    const tokens = q.split(/\s+/);
+    return products
+      .filter(p => {
+        const hay = `${p.name} ${p.sku} ${p.barcode || ''}`.toLowerCase();
+        return tokens.every(t => hay.includes(t));
+      })
+      .sort((a, b) => {
+        const aInStock = a.currentStock > 0 ? 1 : 0;
+        const bInStock = b.currentStock > 0 ? 1 : 0;
+        if (bInStock !== aInStock) return bInStock - aInStock;
+        const aSales = salesCountMap.get(a.id) || 0;
+        const bSales = salesCountMap.get(b.id) || 0;
+        if (bSales !== aSales) return bSales - aSales;
+        return a.name.localeCompare(b.name);
+      })
+      .slice(0, 12);
+  }, [products, cartSearchQuery, salesCountMap]);
+
+  // Quick lookup of quantities currently in cart
+  const cartQtyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of cart) {
+      const parsed = typeof item.quantity === 'number' ? item.quantity : parseFloat(item.quantity);
+      map.set(item.product.id, Number.isFinite(parsed) ? parsed : 0);
+    }
+    return map;
+  }, [cart]);
 
   // Reset pagination on search/category change
   useEffect(() => {
@@ -296,6 +327,8 @@ export const NewSalePOS: React.FC = () => {
         },
       ];
     });
+
+    setIsMobileCartOpen(true);
   };
 
   const updateUnitPrice = (productId: string, rawValue: string) => {
@@ -428,6 +461,7 @@ export const NewSalePOS: React.FC = () => {
     setOverallDiscount(0);
     setAmountReceived('');
     setSaleNotes('');
+    setCartSearchQuery('');
     setIsMobileCartOpen(false);
   };
 
@@ -583,12 +617,105 @@ export const NewSalePOS: React.FC = () => {
             </button>
           )}
           <button
-            onClick={() => setIsMobileCartOpen(false)}
+            onClick={() => {
+              setCartSearchQuery('');
+              setIsMobileCartOpen(false);
+            }}
             className="lg:hidden p-1 rounded-lg text-slate-400 hover:text-white"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+      </div>
+
+      {/* In-Cart Quick Add Search Bar */}
+      <div className="px-3 py-2.5 border-b border-slate-800 bg-slate-950/40 relative">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            id="pos-cart-search-input"
+            type="text"
+            value={cartSearchQuery}
+            onChange={e => setCartSearchQuery(e.target.value)}
+            placeholder="Tafuta kuongeza bidhaa nyingine..."
+            autoComplete="off"
+            className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-8 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          {cartSearchQuery && (
+            <button
+              type="button"
+              onClick={() => setCartSearchQuery('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white"
+              aria-label="Clear cart search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        {cartSearchQuery.trim() && (
+          <div className="mt-2 max-h-52 overflow-y-auto rounded-xl bg-slate-950 border border-slate-700/80 divide-y divide-slate-800/80 shadow-xl">
+            {cartSearchResults.length === 0 ? (
+              <div className="px-3 py-4 text-center text-[11px] text-slate-500">
+                Hakuna bidhaa inayolingana na &quot;{cartSearchQuery.trim()}&quot;
+              </div>
+            ) : (
+              cartSearchResults.map(product => {
+                const isOutOfStock = product.currentStock <= 0;
+                const inCartQty = cartQtyMap.get(product.id) || 0;
+                const decimalUnit = isDecimalUnit(product.unit);
+
+                return (
+                  <button
+                    key={product.id}
+                    type="button"
+                    disabled={isOutOfStock}
+                    onClick={() => {
+                      addToCart(product);
+                      setCartSearchQuery('');
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition ${
+                      isOutOfStock
+                        ? 'opacity-45 cursor-not-allowed'
+                        : 'hover:bg-slate-800/80 active:bg-slate-800'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-white truncate">
+                          {product.name}
+                        </span>
+                        {inCartQty > 0 && (
+                          <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono shrink-0">
+                            ×{Number(inCartQty.toFixed(2))}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5 font-mono">
+                        <span className="truncate">{product.sku}</span>
+                        <span className={isOutOfStock ? 'text-rose-400' : 'text-slate-500'}>
+                          {isOutOfStock ? 'Imeisha' : `${product.currentStock} ${product.unit}`}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-xs font-bold text-emerald-400 font-mono">
+                        {formatCurrency(product.sellingPrice, settings.currencySymbol)}
+                        {decimalUnit && (
+                          <span className="text-[9px] text-slate-500 font-normal">/{product.unit}</span>
+                        )}
+                      </span>
+                      <span className="w-6 h-6 rounded-lg bg-blue-600/25 text-blue-300 flex items-center justify-center">
+                        <Plus className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
       </div>
 
       {/* Cart Items List */}
@@ -598,7 +725,7 @@ export const NewSalePOS: React.FC = () => {
             <ShoppingCart className="w-12 h-12 mb-3 text-slate-700" />
             <p className="text-sm font-semibold text-slate-400">Cart is Empty</p>
             <p className="text-xs text-slate-600 mt-1">
-              Tap product cards or scan barcodes to begin sale.
+              Search above, tap products in the list, or scan barcodes to begin sale.
             </p>
           </div>
         ) : (
@@ -1075,7 +1202,7 @@ export const NewSalePOS: React.FC = () => {
           )}
         </div>
 
-        {/* Product Grid */}
+        {/* Product List */}
         <div className="flex-1 p-2.5 sm:p-4 overflow-y-auto pb-24 lg:pb-4">
           {filteredProducts.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center p-8 text-slate-500">
@@ -1085,76 +1212,102 @@ export const NewSalePOS: React.FC = () => {
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-3">
+              <div className="rounded-xl border border-slate-800 bg-slate-900 divide-y divide-slate-800/80 overflow-hidden">
                 {visibleProducts.map(product => {
                   const isOutOfStock = product.currentStock <= 0;
                   const isLowStock = product.currentStock > 0 && product.currentStock <= product.minStock;
                   const unitsSold = salesCountMap.get(product.id) || 0;
                   const decimalUnit = isDecimalUnit(product.unit);
+                  const inCartQty = cartQtyMap.get(product.id) || 0;
 
                   return (
                     <div
                       key={product.id}
                       id={`pos-product-${product.id}`}
-                      className={`p-2 sm:p-2.5 rounded-xl border transition-all flex flex-col justify-between h-36 relative overflow-hidden group active:scale-[0.98] ${
+                      onClick={() => !isOutOfStock && addToCart(product)}
+                      className={`px-3 py-2.5 flex items-center gap-3 transition-colors group ${
                         isOutOfStock
-                          ? 'bg-slate-900/40 border-slate-800/60 opacity-50'
-                          : 'bg-slate-900 border-slate-800 hover:border-blue-500/50 hover:bg-slate-850 hover:shadow-lg'
+                          ? 'bg-slate-900/40 opacity-50 cursor-not-allowed'
+                          : 'hover:bg-slate-800/60 active:bg-slate-800 cursor-pointer'
                       }`}
                     >
-                      <div>
-                        <div className="flex items-start justify-between gap-1 mb-1">
-                          <div className="flex items-center gap-1 min-w-0 flex-1">
-                            <span className="text-[9px] sm:text-[10px] font-mono text-slate-400 truncate">{product.sku}</span>
-                            {unitsSold > 0 && (
-                              <span
-                                className="text-[8px] sm:text-[9px] px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 font-bold shrink-0"
-                                title={`${unitsSold} units sold`}
-                              >
-                                🔥 {Number(unitsSold.toFixed(2))}
-                              </span>
-                            )}
-                          </div>
-                          {isOutOfStock ? (
-                            <span className="text-[8px] sm:text-[9px] px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30 shrink-0">Imeisha</span>
-                          ) : isLowStock ? (
-                            <span className="text-[8px] sm:text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30 font-semibold shrink-0">{product.currentStock} {product.unit}</span>
-                          ) : (
-                            <span className="text-[8px] sm:text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400 shrink-0">{product.currentStock} {product.unit}</span>
-                          )}
-                        </div>
+                      <div
+                        className="shrink-0"
+                        onClick={e => {
+                          e.stopPropagation();
+                          setViewingProduct(product);
+                          setIsViewerOpen(true);
+                        }}
+                      >
+                        <ProductThumbnail product={product} size="sm" />
+                      </div>
 
-                        <div className="flex items-center gap-1.5 sm:gap-2">
-                          <ProductThumbnail
-                            product={product}
-                            size="sm"
-                            onClick={() => { setViewingProduct(product); setIsViewerOpen(true); }}
-                          />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5">
                           <h4
-                            onClick={() => !isOutOfStock && addToCart(product)}
-                            className="text-xs font-semibold text-white line-clamp-2 transition flex-1 min-w-0 cursor-pointer hover:text-blue-300"
+                            className="text-xs sm:text-sm font-semibold text-white truncate group-hover:text-blue-300 transition-colors"
                             title={product.name}
                           >
                             {product.name}
                           </h4>
+                          {inCartQty > 0 && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono font-bold shrink-0">
+                              In cart: {Number(inCartQty.toFixed(2))}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 mt-0.5">
+                          <span className="text-[10px] font-mono text-slate-400 truncate">
+                            {product.sku}
+                          </span>
+                          {isOutOfStock ? (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-400 border border-rose-500/30 font-semibold">
+                              Imeisha
+                            </span>
+                          ) : isLowStock ? (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30 font-semibold">
+                              {product.currentStock} {product.unit}
+                            </span>
+                          ) : (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-800 text-slate-400">
+                              {product.currentStock} {product.unit}
+                            </span>
+                          )}
+                          {unitsSold > 0 && (
+                            <span
+                              className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 font-bold"
+                              title={`${unitsSold} units sold`}
+                            >
+                              🔥 {Number(unitsSold.toFixed(2))}
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between mt-1 pt-1.5 border-t border-slate-800/60">
-                        <span className="text-xs font-bold text-emerald-400 font-mono">
-                          {formatCurrency(product.sellingPrice, settings.currencySymbol)}
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="text-right">
+                          <div className="text-xs sm:text-sm font-bold text-emerald-400 font-mono whitespace-nowrap">
+                            {formatCurrency(product.sellingPrice, settings.currencySymbol)}
+                          </div>
                           {decimalUnit && (
-                            <span className="text-[9px] text-slate-500 font-normal"> /{product.unit}</span>
+                            <div className="text-[9px] text-slate-500 font-mono">
+                              per {product.unit}
+                            </div>
                           )}
-                        </span>
+                        </div>
+
                         <button
                           type="button"
                           disabled={isOutOfStock}
-                          onClick={() => addToCart(product)}
-                          className="w-7 h-7 sm:w-6 sm:h-6 rounded-lg bg-blue-600/20 hover:bg-blue-600 group-hover:bg-blue-600 text-blue-300 group-hover:text-white flex items-center justify-center transition disabled:opacity-30 disabled:cursor-not-allowed active:scale-90"
+                          onClick={e => {
+                            e.stopPropagation();
+                            addToCart(product);
+                          }}
+                          className="w-8 h-8 rounded-lg bg-blue-600/20 hover:bg-blue-600 group-hover:bg-blue-600 text-blue-300 group-hover:text-white flex items-center justify-center transition disabled:opacity-30 disabled:cursor-not-allowed active:scale-90 shrink-0"
                           title="Add to cart"
                         >
-                          <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                          <Plus className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -1210,8 +1363,8 @@ export const NewSalePOS: React.FC = () => {
         </div>
       </div>
 
-      {/* Floating Bottom Cart Bar for Mobile */}
-      {cart.length > 0 && (
+      {/* Floating Bottom Cart Bar for Mobile (only when cart has items and sheet is closed) */}
+      {cart.length > 0 && !isMobileCartOpen && (
         <div className="lg:hidden fixed bottom-14 left-2 right-2 z-30 animate-in slide-in-from-bottom-3 duration-200">
           <button
             id="mobile-view-cart-sticky-bar"
@@ -1248,7 +1401,13 @@ export const NewSalePOS: React.FC = () => {
       {/* Mobile Cart & Checkout Bottom Sheet Modal */}
       {isMobileCartOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="fixed inset-0" onClick={() => setIsMobileCartOpen(false)} />
+          <div
+            className="fixed inset-0"
+            onClick={() => {
+              setCartSearchQuery('');
+              setIsMobileCartOpen(false);
+            }}
+          />
           <div className="relative bg-slate-900 border-t border-slate-800 rounded-t-3xl h-[88vh] flex flex-col shadow-2xl z-10 overflow-hidden">
             <div className="w-12 h-1.5 bg-slate-700 rounded-full mx-auto my-2" />
             {renderCartItemsAndCheckout()}

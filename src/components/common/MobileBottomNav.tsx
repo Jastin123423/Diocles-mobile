@@ -46,7 +46,19 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
   // 5. More (☰ Menu)
 
   const isMoreActive = isSeller
-    ? ['purchases', 'my_sales', 'notifications', 'receipts', 'settings'].includes(activeTab)
+    ? [
+        'purchases',
+        'my_sales',
+        'sales',
+        'inventory',
+        'expenses',
+        'reports',
+        'shops',
+        'sellers',
+        'notifications',
+        'receipts',
+        'settings',
+      ].includes(activeTab)
     : ['shops', 'sellers', 'purchases', 'expenses', 'reports', 'debts', 'notifications', 'data_management', 'settings'].includes(activeTab);
 
   return (

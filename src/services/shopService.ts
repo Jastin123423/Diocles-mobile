@@ -248,8 +248,8 @@ export class ShopService {
     shopId: string,
     currentUser: User
   ): { success: boolean; error?: string } {
-    if (currentUser.role !== 'ADMIN') {
-      return { success: false, error: 'Permission Denied: Only Admin can delete shops.' };
+    if (currentUser.role !== 'ADMIN' && !currentUser.permissions?.canManageShops) {
+      return { success: false, error: 'Permission Denied: You do not have permission to delete shops.' };
     }
 
     const shops = db.getShops();

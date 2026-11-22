@@ -42,6 +42,8 @@ interface NavItem {
   badge?: number | string;
   badgeColor?: 'red' | 'amber' | 'blue';
   category: 'core' | 'operations' | 'management' | 'system';
+  requiresPermission?: keyof import('../../types').SellerPermissions;
+  requiresAnyPermission?: (keyof import('../../types').SellerPermissions)[];
 }
 
 export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) => {
@@ -64,7 +66,23 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
 
   const isSeller = currentUser.role === 'SELLER';
   const isAdmin = currentUser.role === 'ADMIN';
-  const settings = dbState.settings;
+  const sellerPermissions = currentUser.permissions || {};
+
+  const hasPermission = (perm: keyof import('../../types').SellerPermissions): boolean => {
+    if (isAdmin) return true;
+    return !!sellerPermissions[perm];
+  };
+
+  const hasAnyPermission = (
+    perms: (keyof import('../../types').SellerPermissions)[]
+  ): boolean => {
+    if (isAdmin) return true;
+    return perms.some(perm => !!sellerPermissions[perm]);
+  };
+
+  const grantedPermissionsCount = isSeller
+    ? Object.values(sellerPermissions).filter(Boolean).length
+    : 0;
 
   // Count low-stock items
   const lowStockCount = (dbState.products || []).filter(
@@ -78,15 +96,92 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
   const debts = dbState.debts || [];
   const overdueDebtsCount = debts.filter(d => d.status === 'OVERDUE').length;
 
+  const canManageProducts = hasAnyPermission(['canEditProducts', 'canDeleteProducts']);
+  const canEditPricesOnly = !canManageProducts && hasPermission('canEditPrices');
+
   const sellerNav: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', subtitle: 'Muhtasari wa mauzo na takwimu', icon: LayoutDashboard, category: 'core' },
     { id: 'new_sale', label: 'New Sale (POS)', subtitle: 'Kuuza bidhaa na risiti', icon: ShoppingCart, category: 'core' },
-    { id: 'products', label: 'Product Catalog', subtitle: 'Orodha ya bidhaa na bei', icon: Package, badge: lowStockCount > 0 ? lowStockCount : undefined, category: 'operations' },
+    {
+      id: 'products',
+      label: canManageProducts ? 'Products & Categories' : 'Product Catalog',
+      subtitle: canManageProducts
+        ? 'Bidhaa, bei, picha na makundi'
+        : canEditPricesOnly
+        ? 'Orodha ya bidhaa na kubadili bei'
+        : 'Orodha ya bidhaa na bei',
+      icon: Package,
+      badge: lowStockCount > 0 ? lowStockCount : undefined,
+      category: 'operations',
+    },
     { id: 'purchases', label: 'Purchases (Manunuzi)', subtitle: 'Kuingiza mzigo dukani', icon: Truck, category: 'operations' },
     { id: 'my_sales', label: 'My Sales History', subtitle: 'Historia ya mauzo yangu', icon: History, category: 'operations' },
-    { id: 'debts', label: 'Debt Management (Madeni)', subtitle: 'Wanaotudai & tunaowadai', icon: FileText, badge: overdueDebtsCount > 0 ? `${overdueDebtsCount} Overdue` : debts.filter(d => d.status !== 'PAID').length || undefined, badgeColor: overdueDebtsCount > 0 ? 'red' : 'amber', category: 'management' },
+    {
+      id: 'debts',
+      label: hasPermission('canManageDebts') ? 'All Debts (Madeni Yote)' : 'Debt Management (Madeni)',
+      subtitle: hasPermission('canManageDebts')
+        ? 'Kusimamia madeni yote ya duka'
+        : 'Wanaotudai & tunaowadai',
+      icon: FileText,
+      badge: overdueDebtsCount > 0 ? `${overdueDebtsCount} Overdue` : debts.filter(d => d.status !== 'PAID').length || undefined,
+      badgeColor: overdueDebtsCount > 0 ? 'red' : 'amber',
+      category: 'management',
+    },
     { id: 'notifications', label: 'Taarifa & Vikumbusho', subtitle: 'Stock, madeni na bei', icon: Bell, badge: unreadNotifsCount > 0 ? unreadNotifsCount : undefined, badgeColor: 'red', category: 'management' },
     { id: 'receipts', label: 'Receipts (Risiti)', subtitle: 'Kutazama na kuchapisha risiti', icon: Receipt, category: 'management' },
+
+    // Permission-gated management modules
+    {
+      id: 'sales',
+      label: 'Sales Transactions',
+      subtitle: 'Historia, kuhariri na kufuta mauzo',
+      icon: History,
+      category: 'management',
+      requiresAnyPermission: ['canEditSales', 'canDeleteSales'],
+    },
+    {
+      id: 'inventory',
+      label: 'Stock & Inventory',
+      subtitle: 'Kudhibiti na marekebisho ya stoo',
+      icon: Boxes,
+      badge: lowStockCount > 0 ? `${lowStockCount} Low` : undefined,
+      category: 'management',
+      requiresPermission: 'canManageInventory',
+    },
+    {
+      id: 'expenses',
+      label: 'Operational Expenses',
+      subtitle: 'Matumizi ya duka na kampuni',
+      icon: TrendingDown,
+      category: 'management',
+      requiresAnyPermission: ['canViewExpenses', 'canRecordExpenses'],
+    },
+    {
+      id: 'reports',
+      label: 'Reports & Analytics',
+      subtitle: 'Ripoti za kifedha na faida',
+      icon: BarChart3,
+      category: 'management',
+      requiresPermission: 'canViewReports',
+    },
+    {
+      id: 'shops',
+      label: 'Shops & Business Units',
+      subtitle: 'Maduka na vitengo vyote',
+      icon: Store,
+      badge: (dbState.shops || []).length,
+      category: 'management',
+      requiresPermission: 'canManageShops',
+    },
+    {
+      id: 'sellers',
+      label: 'Sellers & Staff Accounts',
+      subtitle: 'Wauzaji, maduka na ruhusa',
+      icon: Users,
+      category: 'management',
+      requiresPermission: 'canManageSellers',
+    },
+
     { id: 'settings', label: 'Seller Settings', subtitle: 'Mpangilio wa akaunti', icon: Settings, category: 'system' },
   ];
 
@@ -107,7 +202,17 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
     { id: 'settings', label: 'System Settings', subtitle: 'Identity, theme, na kodi', icon: Settings, category: 'system' },
   ];
 
-  const items = isSeller ? sellerNav : adminNav;
+  const items = isSeller
+    ? sellerNav.filter(item => {
+        if (item.requiresPermission) {
+          return hasPermission(item.requiresPermission);
+        }
+        if (item.requiresAnyPermission) {
+          return hasAnyPermission(item.requiresAnyPermission);
+        }
+        return true;
+      })
+    : adminNav;
 
   const handleNavClick = (tabId: string) => {
     setActiveTab(tabId);
@@ -136,15 +241,22 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
               </div>
               <div className="min-w-0">
                 <h3 className="text-sm font-bold text-white truncate">{currentUser.name}</h3>
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${
-                    isAdmin
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                      : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
-                  }`}
-                >
-                  {isAdmin ? 'Administrator' : 'Seller'}
-                </span>
+                <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${
+                      isAdmin
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                        : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                    }`}
+                  >
+                    {isAdmin ? 'Administrator' : 'Seller'}
+                  </span>
+                  {isSeller && grantedPermissionsCount > 0 && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      +{grantedPermissionsCount} Perms
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 

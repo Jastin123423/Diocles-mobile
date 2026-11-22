@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { DebtService } from '../../services/debtService';
 import { DebtRecord, DebtType, DebtStatus, DebtPayment } from '../../types';
-import { formatCurrency, formatDate, formatDateTime } from '../../utils/formatters';
+import { formatCurrency, formatDate, formatDateTime, toEATYMD } from '../../utils/formatters';
 import {
   DollarSign,
   Plus,
@@ -30,7 +30,9 @@ import {
   Loader2,
   Archive,
   CircleDot,
+  FileDown,
 } from 'lucide-react';
+import { downloadDebtsPdf } from '../../services/pdfService';
 
 const PAGE_SIZE = 10;
 
@@ -50,6 +52,7 @@ export const DebtManagement: React.FC = () => {
   const [completedVisible, setCompletedVisible] = useState(PAGE_SIZE);
   const [loadingActive, setLoadingActive] = useState(false);
   const [loadingCompleted, setLoadingCompleted] = useState(false);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   // Modal states
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -71,7 +74,7 @@ export const DebtManagement: React.FC = () => {
   const [paymentAmountInput, setPaymentAmountInput] = useState<string>('');
   const [paymentMethod, setPaymentMethod] = useState<string>('CASH');
   const [paymentNote, setPaymentNote] = useState('');
-  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [paymentDate, setPaymentDate] = useState(() => toEATYMD());
 
   // Compute live debts
   const debts = useMemo(() => {
@@ -186,6 +189,44 @@ export const DebtManagement: React.FC = () => {
   const handleSeeLessActive = () => setActiveVisible(PAGE_SIZE);
   const handleSeeLessCompleted = () => setCompletedVisible(PAGE_SIZE);
 
+  // Download PDF for the currently selected tab (All / Tunadai / Wanatudai) & filters
+  const handleDownloadPdf = async () => {
+    setIsGeneratingPdf(true);
+    try {
+      // Preserve visual order: active debts first, followed by completed debts
+      const orderedDebts = [...activeDebts, ...completedDebts];
+      const result = await downloadDebtsPdf({
+        debts: orderedDebts,
+        activeTypeTab,
+        statusFilter,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        settings,
+      });
+
+      const scopeLabel =
+        activeTypeTab === 'WE_DEMAND'
+          ? 'Tunadai'
+          : activeTypeTab === 'THEY_DEMAND'
+          ? 'Wanatudai'
+          : 'Zote';
+
+      addToast({
+        type: result.success ? 'success' : 'error',
+        title: result.success
+          ? `PDF ya Madeni (${scopeLabel}) Imepakuliwa`
+          : 'Imeshindikana Kupakua PDF',
+        description: result.success
+          ? result.openError
+            ? `Imehifadhiwa: ${result.path}. (${result.openError})`
+            : `Imehifadhiwa: ${result.path} na imefunguliwa.`
+          : result.error || 'Imeshindikana kutengeneza PDF ya madeni.',
+      });
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
   // Open Create Modal
   const openCreateModal = (type: DebtType = 'WE_DEMAND') => {
     setEditingDebt(null);
@@ -224,7 +265,7 @@ export const DebtManagement: React.FC = () => {
     setPaymentAmountInput(remaining > 0 ? remaining.toString() : debt.amount.toString());
     setPaymentMethod('CASH');
     setPaymentNote('');
-    setPaymentDate(new Date().toISOString().slice(0, 10));
+    setPaymentDate(toEATYMD());
   };
 
   // Handle Form Submit
@@ -754,39 +795,63 @@ export const DebtManagement: React.FC = () => {
 
         {/* FILTER BAR */}
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 space-y-3">
-          {/* Type Tabs */}
-          <div className="flex items-center gap-1.5 p-1 bg-slate-950 rounded-lg border border-slate-800 text-xs overflow-x-auto">
+          {/* Type Tabs + Contextual PDF Download */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <div className="flex items-center gap-1.5 p-1 bg-slate-950 rounded-lg border border-slate-800 text-xs overflow-x-auto flex-1">
+              <button
+                onClick={() => setActiveTypeTab('ALL')}
+                className={`px-3 py-1.5 rounded-md font-medium transition whitespace-nowrap ${
+                  activeTypeTab === 'ALL'
+                    ? 'bg-slate-800 text-white shadow-xs'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Zote ({debts.length})
+              </button>
+              <button
+                onClick={() => setActiveTypeTab('WE_DEMAND')}
+                className={`px-3 py-1.5 rounded-md font-medium flex items-center gap-1.5 transition whitespace-nowrap ${
+                  activeTypeTab === 'WE_DEMAND'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-emerald-400 hover:bg-slate-900'
+                }`}
+              >
+                <ArrowDownLeft className="w-3.5 h-3.5" />
+                Tunadai ({summary.weDemand.totalCount})
+              </button>
+              <button
+                onClick={() => setActiveTypeTab('THEY_DEMAND')}
+                className={`px-3 py-1.5 rounded-md font-medium flex items-center gap-1.5 transition whitespace-nowrap ${
+                  activeTypeTab === 'THEY_DEMAND'
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'text-amber-400 hover:bg-slate-900'
+                }`}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                Wanatudai ({summary.theyDemand.totalCount})
+              </button>
+            </div>
+
             <button
-              onClick={() => setActiveTypeTab('ALL')}
-              className={`px-3 py-1.5 rounded-md font-medium transition whitespace-nowrap ${
-                activeTypeTab === 'ALL'
-                  ? 'bg-slate-800 text-white shadow-xs'
-                  : 'text-slate-400 hover:text-white'
-              }`}
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={isGeneratingPdf}
+              className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white text-xs font-semibold shadow-sm transition disabled:opacity-50 shrink-0"
             >
-              Zote ({debts.length})
-            </button>
-            <button
-              onClick={() => setActiveTypeTab('WE_DEMAND')}
-              className={`px-3 py-1.5 rounded-md font-medium flex items-center gap-1.5 transition whitespace-nowrap ${
-                activeTypeTab === 'WE_DEMAND'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-emerald-400 hover:bg-slate-900'
-              }`}
-            >
-              <ArrowDownLeft className="w-3.5 h-3.5" />
-              Tunadai ({summary.weDemand.totalCount})
-            </button>
-            <button
-              onClick={() => setActiveTypeTab('THEY_DEMAND')}
-              className={`px-3 py-1.5 rounded-md font-medium flex items-center gap-1.5 transition whitespace-nowrap ${
-                activeTypeTab === 'THEY_DEMAND'
-                  ? 'bg-amber-600 text-white shadow-xs'
-                  : 'text-amber-400 hover:bg-slate-900'
-              }`}
-            >
-              <ArrowUpRight className="w-3.5 h-3.5" />
-              Wanatudai ({summary.theyDemand.totalCount})
+              {isGeneratingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileDown className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isGeneratingPdf
+                  ? 'Inatengeneza PDF...'
+                  : activeTypeTab === 'WE_DEMAND'
+                  ? 'Download PDF (Tunadai)'
+                  : activeTypeTab === 'THEY_DEMAND'
+                  ? 'Download PDF (Wanatudai)'
+                  : 'Download PDF (Zote)'}
+              </span>
             </button>
           </div>
 

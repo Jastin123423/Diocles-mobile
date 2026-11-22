@@ -1,19 +1,36 @@
 import React, { useRef, useState } from 'react';
-import { Printer, Download, Copy, X, Check, Store, Share2, MessageSquare } from 'lucide-react';
+import { FileDown, Download, Copy, X, Check, Store, Share2, MessageSquare, Loader2 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import { downloadReceiptPdf } from '../../services/pdfService';
+import { saveDocumentFile } from '../../services/documentStorageService';
 
 export const ReceiptModal: React.FC = () => {
   const { activeReceipt, closeReceipt, dbState, addToast } = useApp();
   const [copied, setCopied] = useState(false);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
 
   if (!activeReceipt) return null;
 
   const settings = dbState.settings;
 
-  const handlePrint = () => {
-    window.print();
+  const handleDownloadPdf = async () => {
+    setIsGeneratingPdf(true);
+    try {
+      const result = await downloadReceiptPdf(activeReceipt, settings);
+      addToast({
+        type: result.success ? 'success' : 'error',
+        title: result.success ? 'PDF Downloaded' : 'PDF Save Failed',
+        description: result.success
+          ? result.openError
+            ? `Saved to ${result.path}. (${result.openError})`
+            : `Saved to ${result.path} and opened.`
+          : result.error || 'Could not generate receipt PDF.',
+      });
+    } finally {
+      setIsGeneratingPdf(false);
+    }
   };
 
   const generateReceiptPlainText = () => {
@@ -64,7 +81,13 @@ export const ReceiptModal: React.FC = () => {
     const text = generateReceiptPlainText();
     const encoded = encodeURIComponent(text);
     const whatsappUrl = `https://wa.me/?text=${encoded}`;
-    window.open(whatsappUrl, '_blank');
+    const link = document.createElement('a');
+    link.href = whatsappUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const handleNativeShare = async () => {
@@ -88,19 +111,20 @@ export const ReceiptModal: React.FC = () => {
     }
   };
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
     const text = generateReceiptPlainText();
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${activeReceipt.receiptNumber}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const result = await saveDocumentFile(
+      text,
+      `${activeReceipt.receiptNumber}.txt`,
+      'text/plain;charset=utf-8',
+      true
+    );
     addToast({
-      type: 'success',
-      title: 'Receipt Downloaded',
-      description: `Saved as ${activeReceipt.receiptNumber}.txt`,
+      type: result.success ? 'success' : 'error',
+      title: result.success ? 'Receipt Downloaded' : 'Download Failed',
+      description: result.success
+        ? `Saved to ${result.path}`
+        : result.error || 'Could not save text receipt.',
     });
   };
 
@@ -274,11 +298,16 @@ export const ReceiptModal: React.FC = () => {
             </button>
             <button
               id="print-receipt-btn"
-              onClick={handlePrint}
-              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white shadow active:scale-95 transition"
+              onClick={handleDownloadPdf}
+              disabled={isGeneratingPdf}
+              className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white shadow active:scale-95 transition disabled:opacity-50"
             >
-              <Printer className="w-4 h-4" />
-              <span>Print Receipt</span>
+              {isGeneratingPdf ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileDown className="w-4 h-4" />
+              )}
+              <span>{isGeneratingPdf ? 'Saving PDF...' : 'Download PDF'}</span>
             </button>
           </div>
         </div>

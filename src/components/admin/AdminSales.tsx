@@ -6,7 +6,7 @@ import {
   X,
   Ban,
   RotateCcw,
-  Printer,
+  FileDown,
   Download,
   Pencil,
   Check,
@@ -21,9 +21,17 @@ import { useApp } from '../../context/AppContext';
 import { SalesService, CartItemInput } from '../../services/salesService';
 import { CloudflareApi } from '../../services/cloudflareApi';
 import { SyncService } from '../../services/syncService';
+import { downloadSalesReportPdf } from '../../services/pdfService';
+import { saveDocumentFile } from '../../services/documentStorageService';
 import { db } from '../../db/storage';
 import { Sale, SaleEditRequest, PaymentMethod } from '../../types';
-import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import {
+  formatCurrency,
+  formatDateTime,
+  toEATYMD,
+  getEATDateOffsetYMD,
+  getEATMonthStartYMD,
+} from '../../utils/formatters';
 
 type DatePreset = 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH' | 'CUSTOM';
 
@@ -55,39 +63,27 @@ export const AdminSales: React.FC = () => {
   // Pending edit requests toggle
   const [showEditRequests, setShowEditRequests] = useState(false);
 
-  // ---------- Date helpers ----------
-  const toYMD = (d: Date): string => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
-
+  // ---------- Date helpers (East Africa Time, UTC+3) ----------
   const computePresetRange = (
     preset: DatePreset
   ): { start: string; end: string } | null => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const todayStr = toEATYMD();
 
     if (preset === 'TODAY') {
-      return { start: toYMD(today), end: toYMD(today) };
+      return { start: todayStr, end: todayStr };
     }
 
     if (preset === 'YESTERDAY') {
-      const yesterday = new Date(today);
-      yesterday.setDate(yesterday.getDate() - 1);
-      return { start: toYMD(yesterday), end: toYMD(yesterday) };
+      const yesterdayStr = getEATDateOffsetYMD(-1);
+      return { start: yesterdayStr, end: yesterdayStr };
     }
 
     if (preset === 'WEEK') {
-      const start = new Date(today);
-      start.setDate(start.getDate() - 6); // last 7 days rolling
-      return { start: toYMD(start), end: toYMD(today) };
+      return { start: getEATDateOffsetYMD(-6), end: todayStr };
     }
 
     if (preset === 'MONTH') {
-      const start = new Date(today.getFullYear(), today.getMonth(), 1);
-      return { start: toYMD(start), end: toYMD(today) };
+      return { start: getEATMonthStartYMD(), end: todayStr };
     }
 
     return null; // CUSTOM
@@ -314,151 +310,35 @@ export const AdminSales: React.FC = () => {
     }
   };
 
-  const handlePrint = () => {
+  const handleDownloadPdf = async () => {
     setIsPrinting(true);
-
-    const printWindow = window.open('', '_blank', 'width=1200,height=800');
-    if (!printWindow) {
-      addToast({
-        type: 'error',
-        title: 'Popup Blocked',
-        description: 'Please allow popups to print.',
+    try {
+      const result = await downloadSalesReportPdf({
+        sales,
+        shopName: selectedShopName,
+        startDate,
+        endDate,
+        totalVolume,
+        totalProfit,
+        settings,
       });
+      addToast({
+        type: result.success ? 'success' : 'error',
+        title: result.success ? 'Sales PDF Downloaded' : 'PDF Download Failed',
+        description: result.success
+          ? result.openError
+            ? `Saved to ${result.path}. (${result.openError})`
+            : `Saved to ${result.path} and opened.`
+          : result.error || 'Could not generate sales PDF.',
+      });
+    } finally {
       setIsPrinting(false);
-      return;
     }
-
-    const printContent = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Sales Report - ${selectedShopName}</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <style>
-          * { margin: 0; padding: 0; box-sizing: border-box; }
-          body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; background: #fff; color: #1e293b; }
-          .header { text-align: center; margin-bottom: 20px; border-bottom: 3px double #3b82f6; padding-bottom: 15px; }
-          .header h1 { font-size: 22px; color: #1e40af; font-weight: bold; }
-          .header .company { font-size: 13px; color: #475569; margin-top: 5px; }
-          .header .meta { font-size: 11px; color: #64748b; margin-top: 8px; line-height: 1.5; }
-          .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
-          .summary-card { padding: 12px; border-radius: 8px; text-align: center; }
-          .summary-card.total { background: #eff6ff; border: 2px solid #3b82f6; }
-          .summary-card.profit { background: #f0fdf4; border: 2px solid #22c55e; }
-          .summary-card.count { background: #fef3c7; border: 2px solid #f59e0b; }
-          .summary-card .label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 600; }
-          .summary-card .value { font-size: 16px; font-weight: bold; margin-top: 5px; }
-          .summary-card.total .value { color: #1e40af; }
-          .summary-card.profit .value { color: #16a34a; }
-          .summary-card.count .value { color: #d97706; }
-          table { width: 100%; border-collapse: collapse; font-size: 11px; }
-          thead { background: #1e293b; color: #fff; }
-          th { padding: 8px 6px; text-align: left; font-weight: 600; }
-          td { padding: 7px 6px; border-bottom: 1px solid #e2e8f0; }
-          tr:nth-child(even) { background: #f8fafc; }
-          .status-completed { color: #16a34a; font-weight: bold; }
-          .status-voided { color: #dc2626; font-weight: bold; }
-          .amount { text-align: right; font-family: 'Courier New', monospace; font-weight: bold; }
-          .items-list { max-width: 250px; }
-          .item-tag { display: inline-block; background: #e0e7ff; color: #4338ca; padding: 2px 6px; border-radius: 4px; margin: 2px; font-size: 10px; }
-          .footer { text-align: center; margin-top: 20px; font-size: 10px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 10px; }
-          .shop-badge { display: inline-block; background: #dbeafe; color: #1e40af; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; margin-top: 8px; }
-
-          @media (min-width: 640px) {
-            body { padding: 30px; }
-            .header h1 { font-size: 26px; }
-            .summary-card .value { font-size: 20px; }
-            table { font-size: 12px; }
-            th { padding: 10px 8px; }
-            td { padding: 9px 8px; }
-          }
-
-          @media print {
-            body { padding: 0; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <h1>${settings.businessName}</h1>
-          <div class="company">${settings.tagline || ''}</div>
-          <div class="meta">
-            <strong>Sales History Report</strong><br>
-            Shop: ${selectedShopName} | Period: ${startDate || 'Beginning'} to ${endDate || 'Present'}<br>
-            Generated: ${new Date().toLocaleString()}
-          </div>
-          <div class="shop-badge">🏪 ${selectedShopName}</div>
-        </div>
-
-        <div class="summary">
-          <div class="summary-card total">
-            <div class="label">Total Revenue</div>
-            <div class="value">${settings.currencySymbol} ${totalVolume.toLocaleString()}</div>
-          </div>
-          <div class="summary-card profit">
-            <div class="label">Gross Profit</div>
-            <div class="value">${settings.currencySymbol} ${totalProfit.toLocaleString()}</div>
-          </div>
-          <div class="summary-card count">
-            <div class="label">Transactions</div>
-            <div class="value">${sales.length}</div>
-          </div>
-        </div>
-
-        <table>
-          <thead>
-            <tr>
-              <th>Receipt #</th>
-              <th>Date & Time</th>
-              <th>Shop</th>
-              <th>Seller</th>
-              <th>Products Sold</th>
-              <th>Payment</th>
-              <th>Status</th>
-              <th class="amount">Total</th>
-              <th class="amount">Profit</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${sales.map(sale => `
-              <tr>
-                <td><strong>${sale.receiptNumber}</strong></td>
-                <td>${formatDateTime(sale.createdAt)}</td>
-                <td>${sale.shopName || 'N/A'}</td>
-                <td>${sale.sellerName}</td>
-                <td class="items-list">
-                  ${(sale.items || []).map(item =>
-                    `<span class="item-tag">${item.quantity}x ${item.productName}</span>`
-                  ).join('')}
-                </td>
-                <td>${sale.paymentMethod}</td>
-                <td class="${sale.status === 'COMPLETED' ? 'status-completed' : 'status-voided'}">${sale.status}</td>
-                <td class="amount">${settings.currencySymbol} ${sale.total.toLocaleString()}</td>
-                <td class="amount">${sale.status === 'COMPLETED' ? `${settings.currencySymbol} ${sale.grossProfit.toLocaleString()}` : `${settings.currencySymbol} 0`}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-
-        <div class="footer">
-          ${settings.businessName} - ${settings.address || ''} | Phone: ${settings.phone || 'N/A'}<br>
-          ${settings.receiptFooterNote || 'Thank you for your business!'}
-        </div>
-
-        <script>window.onload = function() { window.print(); }</script>
-      </body>
-      </html>
-    `;
-
-    printWindow.document.write(printContent);
-    printWindow.document.close();
-
-    setTimeout(() => setIsPrinting(false), 2000);
   };
 
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
     let csv = `Sales Report - ${selectedShopName}\n`;
-    csv += `Generated: ${new Date().toLocaleString()}\n\n`;
+    csv += `Generated: ${formatDateTime(new Date().toISOString())} EAT\n\n`;
     csv += `Receipt #,Date,Shop,Seller,Products,Payment,Status,Total,Profit\n`;
 
     sales.forEach(sale => {
@@ -468,15 +348,17 @@ export const AdminSales: React.FC = () => {
       csv += `"${sale.receiptNumber}","${formatDateTime(sale.createdAt)}","${sale.shopName || ''}","${sale.sellerName}","${products}","${sale.paymentMethod}","${sale.status}",${sale.total},${sale.status === 'COMPLETED' ? sale.grossProfit : 0}\n`;
     });
 
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `sales_report_${selectedShopName
+    const fileName = `sales_report_${selectedShopName
       .toLowerCase()
-      .replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+      .replace(/\s+/g, '_')}_${toEATYMD()}.csv`;
+    const result = await saveDocumentFile(csv, fileName, 'text/csv;charset=utf-8', true);
+    addToast({
+      type: result.success ? 'success' : 'error',
+      title: result.success ? 'CSV Saved' : 'Export Failed',
+      description: result.success
+        ? `Saved to ${result.path}`
+        : result.error || 'Could not save CSV report.',
+    });
   };
 
   const hasActiveFilters =
@@ -560,12 +442,12 @@ export const AdminSales: React.FC = () => {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={handlePrint}
+            onClick={handleDownloadPdf}
             disabled={isPrinting}
             className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white text-xs font-semibold shadow transition disabled:opacity-50"
           >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Print</span>
+            <FileDown className="w-3.5 h-3.5" />
+            <span>{isPrinting ? 'Saving PDF...' : 'Download PDF'}</span>
           </button>
           <button
             onClick={handleExportCSV}

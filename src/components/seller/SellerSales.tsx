@@ -15,7 +15,13 @@ import {
 import { useApp } from '../../context/AppContext';
 import { SalesService, CartItemInput } from '../../services/salesService';
 import { Sale, PaymentMethod } from '../../types';
-import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import {
+  formatCurrency,
+  formatDateTime,
+  toEATYMD,
+  getEATDateOffsetYMD,
+  getEATMonthStartYMD,
+} from '../../utils/formatters';
 
 type DatePreset = 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH' | 'CUSTOM';
 
@@ -37,36 +43,24 @@ export const SellerSales: React.FC = () => {
   // Track locally submitted edit requests
   const [submittedSaleIds, setSubmittedSaleIds] = useState<Set<string>>(new Set());
 
-  // ---------- Date helpers ----------
-  const toYMD = (d: Date): string => {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  };
-
+  // ---------- Date helpers (East Africa Time, UTC+3) ----------
   const computePresetRange = (
     preset: DatePreset
   ): { start: string; end: string } | null => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const todayStr = toEATYMD();
 
     if (preset === 'TODAY') {
-      return { start: toYMD(today), end: toYMD(today) };
+      return { start: todayStr, end: todayStr };
     }
     if (preset === 'YESTERDAY') {
-      const yesterday = new Date(today);
-      yesterday.setDate(yesterday.getDate() - 1);
-      return { start: toYMD(yesterday), end: toYMD(yesterday) };
+      const yesterdayStr = getEATDateOffsetYMD(-1);
+      return { start: yesterdayStr, end: yesterdayStr };
     }
     if (preset === 'WEEK') {
-      const start = new Date(today);
-      start.setDate(start.getDate() - 6);
-      return { start: toYMD(start), end: toYMD(today) };
+      return { start: getEATDateOffsetYMD(-6), end: todayStr };
     }
     if (preset === 'MONTH') {
-      const start = new Date(today.getFullYear(), today.getMonth(), 1);
-      return { start: toYMD(start), end: toYMD(today) };
+      return { start: getEATMonthStartYMD(), end: todayStr };
     }
     return null; // CUSTOM
   };
@@ -101,9 +95,10 @@ export const SellerSales: React.FC = () => {
     return ids;
   }, [submittedSaleIds, pendingRequests]);
 
-  // Query sales — uses the computed start/end
+  // Query sales — uses the computed start/end (always scoped to this seller's own sales)
   const sales = SalesService.getSales(
     {
+      sellerId: currentUser.id,
       search: searchQuery,
       startDate: startDate || undefined,
       endDate: endDate || undefined,

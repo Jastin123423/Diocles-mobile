@@ -300,10 +300,10 @@ export class AuthService {
     newPass: string,
     currentUser: User
   ): Promise<{ success: boolean; error?: string }> {
-    if (currentUser.role !== 'ADMIN') {
+    if (currentUser.role !== 'ADMIN' && !currentUser.permissions?.canManageSellers) {
       return {
         success: false,
-        error: 'Permission denied: Only Administrator can reset seller passwords.',
+        error: 'Permission denied: You do not have permission to reset seller passwords.',
       };
     }
     return AuthService.changePassword(sellerId, '', newPass, currentUser);
@@ -315,8 +315,11 @@ export class AuthService {
     newPassword: string,
     callerUser: User
   ): Promise<{ success: boolean; error?: string }> {
-    // Sellers can change only their own password. Admin can change any seller's password.
-    if (callerUser.role !== 'ADMIN' && callerUser.id !== userId) {
+    const canManageSellers =
+      callerUser.role === 'ADMIN' || !!callerUser.permissions?.canManageSellers;
+
+    // Sellers without canManageSellers can change only their own password.
+    if (!canManageSellers && callerUser.id !== userId) {
       return {
         success: false,
         error: 'Permission denied: You cannot change another user password.',
@@ -331,6 +334,14 @@ export class AuthService {
     const targetUser = users.find(u => u.id === userId);
     if (!targetUser) {
       return { success: false, error: 'User not found.' };
+    }
+
+    // A seller with canManageSellers may only reset other SELLER accounts, never ADMIN accounts
+    if (callerUser.role !== 'ADMIN' && callerUser.id !== userId && targetUser.role !== 'SELLER') {
+      return {
+        success: false,
+        error: 'Permission denied: Only Administrator can change an Admin password.',
+      };
     }
 
     // If seller is changing own password, verify old password first

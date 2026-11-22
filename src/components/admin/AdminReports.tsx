@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import {
   FileText,
-  Printer,
+  FileDown,
   Calendar,
   Download,
   Users,
@@ -16,7 +16,18 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { ReportService } from '../../services/reportService';
-import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import {
+  downloadFinancialReportPdf,
+  downloadPriceDeviationsPdf,
+} from '../../services/pdfService';
+import { saveDocumentFile } from '../../services/documentStorageService';
+import {
+  formatCurrency,
+  formatDateTime,
+  toEATYMD,
+  getEATDateOffsetYMD,
+  getEATMonthStartYMD,
+} from '../../utils/formatters';
 
 // ─────────────────────────────────────────────────────────────
 // Types
@@ -49,18 +60,15 @@ interface DeviationRow {
 type DeviationDirection = 'ALL' | 'ABOVE' | 'BELOW' | 'BELOW_COST';
 
 function computeRange(period: ReportPeriod, customFrom: string, customTo: string) {
-  const now = new Date();
+  const todayStr = toEATYMD();
   if (period === 'today') {
-    const d = now.toISOString().slice(0, 10);
-    return { from: d, to: d };
+    return { from: todayStr, to: todayStr };
   }
   if (period === 'week') {
-    const past = new Date(now.getTime() - 7 * 86400000);
-    return { from: past.toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) };
+    return { from: getEATDateOffsetYMD(-6), to: todayStr };
   }
   if (period === 'month') {
-    const past = new Date(now.getFullYear(), now.getMonth(), 1);
-    return { from: past.toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) };
+    return { from: getEATMonthStartYMD(), to: todayStr };
   }
   return { from: customFrom || undefined, to: customTo || undefined };
 }
@@ -355,223 +363,68 @@ export const AdminReports: React.FC = () => {
   const hiddenDeviationCount = Math.max(0, deviations.length - DEVIATION_DISPLAY_CAP);
 
   // ─────────────────────────────────────────────────────────────
-  // Print Main Report
+  // Download Main Report PDF
   // ─────────────────────────────────────────────────────────────
-  const handlePrintReport = () => {
+  const handleDownloadReportPdf = async () => {
     setIsPrinting(true);
-    const printWindow = window.open('', '_blank', 'width=1400,height=900');
-    if (!printWindow) {
-      addToast({ type: 'error', title: 'Popup Blocked', description: 'Please allow popups to print.' });
+    try {
+      const result = await downloadFinancialReportPdf({
+        summary: incomeSummary,
+        shopName: selectedShopName,
+        range: incomeRange,
+        settings,
+      });
+      addToast({
+        type: result.success ? 'success' : 'error',
+        title: result.success ? 'Financial PDF Downloaded' : 'PDF Download Failed',
+        description: result.success
+          ? result.openError
+            ? `Saved to ${result.path}. (${result.openError})`
+            : `Saved to ${result.path} and opened.`
+          : result.error || 'Could not generate financial report PDF.',
+      });
+    } finally {
       setIsPrinting(false);
-      return;
     }
-
-    const s: any = incomeSummary;
-    const printContent = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Financial Report - ${selectedShopName}</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <style>
-          * { margin: 0; padding: 0; box-sizing: border-box; }
-          body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; background: #fff; color: #1e293b; }
-          .header { text-align: center; margin-bottom: 20px; border-bottom: 3px double #3b82f6; padding-bottom: 15px; }
-          .header h1 { font-size: 22px; color: #1e40af; font-weight: bold; }
-          .header .company { font-size: 13px; color: #475569; margin-top: 5px; }
-          .header .meta { font-size: 11px; color: #64748b; margin-top: 8px; line-height: 1.5; }
-          .header .badge { display: inline-block; background: #dbeafe; color: #1e40af; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; margin-top: 8px; }
-          .section-title { font-size: 15px; color: #1e293b; font-weight: bold; margin-bottom: 12px; padding: 8px 12px; background: #eff6ff; border-left: 4px solid #3b82f6; border-radius: 0 8px 8px 0; }
-          table { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 16px; }
-          thead { background: #1e293b; color: #fff; }
-          th { padding: 8px 6px; text-align: left; font-weight: 600; }
-          td { padding: 7px 6px; border-bottom: 1px solid #e2e8f0; }
-          tr:nth-child(even) { background: #f8fafc; }
-          .amount { text-align: right; font-family: 'Courier New', monospace; font-weight: bold; }
-          .positive { color: #16a34a; }
-          .negative { color: #dc2626; }
-          .footer { text-align: center; margin-top: 25px; font-size: 10px; color: #94a3b8; border-top: 2px solid #e2e8f0; padding-top: 12px; }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <h1>${settings.businessName}</h1>
-          <div class="company">${settings.tagline || ''}</div>
-          <div class="meta">
-            <strong>Financial Report</strong><br>
-            Period: ${incomeRange.from || 'Beginning'} to ${incomeRange.to || 'Present'}<br>
-            Generated: ${new Date().toLocaleString()}
-          </div>
-          <div class="badge">🏪 ${selectedShopName}</div>
-        </div>
-
-        <div class="section-title">📊 Income Statement</div>
-        <table>
-          <tbody>
-            <tr><td><strong>Gross Revenue</strong></td><td class="amount">${settings.currencySymbol} ${(s.totalGrossSales || 0).toLocaleString()}</td></tr>
-            <tr><td>Less: COGS</td><td class="amount negative">-${settings.currencySymbol} ${(s.totalCostOfGoods || 0).toLocaleString()}</td></tr>
-            <tr><td><strong>Gross Profit</strong></td><td class="amount positive">${settings.currencySymbol} ${(s.totalGrossProfit || 0).toLocaleString()} (${s.profitMarginPercent || 0}%)</td></tr>
-            <tr><td>Less: Expenses</td><td class="amount negative">-${settings.currencySymbol} ${(s.totalExpenses || 0).toLocaleString()}</td></tr>
-            <tr style="background:#f0fdf4;"><td><strong>NET PROFIT</strong></td><td class="amount ${(s.netProfit || 0) >= 0 ? 'positive' : 'negative'}">${settings.currencySymbol} ${(s.netProfit || 0).toLocaleString()} (${s.netMarginPercent || 0}%)</td></tr>
-          </tbody>
-        </table>
-
-        <div class="section-title">🏪 Shop Performance</div>
-        <table>
-          <thead><tr><th>Shop</th><th class="amount">Sales</th><th class="amount">Revenue</th><th class="amount">Profit</th></tr></thead>
-          <tbody>
-            ${(s.shopSalesBreakdown || []).map((sh: any) => `
-              <tr><td>${sh.name}</td><td class="amount">${sh.salesCount}</td><td class="amount">${settings.currencySymbol} ${sh.totalSales.toLocaleString()}</td><td class="amount positive">${settings.currencySymbol} ${sh.grossProfit.toLocaleString()}</td></tr>
-            `).join('')}
-          </tbody>
-        </table>
-
-        <div class="section-title">📦 Product Profitability</div>
-        <table>
-          <thead><tr><th>Product</th><th>SKU</th><th class="amount">Units</th><th class="amount">Revenue</th><th class="amount">Profit</th></tr></thead>
-          <tbody>
-            ${(s.topProducts || []).map((p: any) => `
-              <tr><td>${p.name}</td><td style="font-family:monospace;">${p.sku}</td><td class="amount">${p.unitsSold}</td><td class="amount">${settings.currencySymbol} ${p.revenue.toLocaleString()}</td><td class="amount positive">${settings.currencySymbol} ${p.profit.toLocaleString()}</td></tr>
-            `).join('')}
-          </tbody>
-        </table>
-
-        <div class="section-title">👥 Seller Performance</div>
-        <table>
-          <thead><tr><th>Seller</th><th class="amount">Orders</th><th class="amount">Revenue</th><th class="amount">Profit</th></tr></thead>
-          <tbody>
-            ${(s.sellerSales || []).map((se: any) => `
-              <tr><td>${se.name}</td><td class="amount">${se.count}</td><td class="amount">${settings.currencySymbol} ${se.total.toLocaleString()}</td><td class="amount positive">${settings.currencySymbol} ${se.profit.toLocaleString()}</td></tr>
-            `).join('')}
-          </tbody>
-        </table>
-
-        <div class="footer">
-          ${settings.businessName} - ${settings.address || ''} | Phone: ${settings.phone || 'N/A'}
-        </div>
-
-        <script>window.onload = function() { window.print(); }</script>
-      </body>
-      </html>
-    `;
-
-    printWindow.document.write(printContent);
-    printWindow.document.close();
-    setTimeout(() => setIsPrinting(false), 2000);
   };
 
   // ─────────────────────────────────────────────────────────────
-  // Print Deviations
+  // Download Deviations PDF
   // ─────────────────────────────────────────────────────────────
-  const handlePrintDeviations = () => {
+  const handleDownloadDeviationsPdf = async () => {
     if (deviations.length === 0) {
-      addToast({ type: 'info', title: 'No Deviations', description: 'There are no price deviations in the current filter.' });
+      addToast({
+        type: 'info',
+        title: 'No Deviations',
+        description: 'There are no price deviations in the current filter.',
+      });
       return;
     }
 
-    const printWindow = window.open('', '_blank', 'width=1200,height=800');
-    if (!printWindow) {
-      addToast({ type: 'error', title: 'Popup Blocked', description: 'Please allow popups to print.' });
-      return;
-    }
+    const result = await downloadPriceDeviationsPdf({
+      deviations,
+      stats: deviationStats,
+      shopName: selectedShopName,
+      range: deviationRange,
+      direction: deviationDirection,
+      settings,
+    });
 
-    const printContent = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Price Deviation Audit</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <style>
-          * { margin: 0; padding: 0; box-sizing: border-box; }
-          body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; background: #fff; color: #1e293b; }
-          .header { text-align: center; margin-bottom: 20px; border-bottom: 3px double #dc2626; padding-bottom: 15px; }
-          .header h1 { font-size: 22px; color: #991b1b; font-weight: bold; }
-          .header .meta { font-size: 11px; color: #64748b; margin-top: 8px; line-height: 1.5; }
-          .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 20px; }
-          .card { padding: 12px; border-radius: 8px; text-align: center; }
-          .card.below { background: #fef2f2; border: 2px solid #dc2626; }
-          .card.belowcost { background: #fff7ed; border: 2px solid #f97316; }
-          .card.above { background: #f0fdf4; border: 2px solid #16a34a; }
-          .card .label { font-size: 9px; text-transform: uppercase; color: #64748b; font-weight: 600; }
-          .card .value { font-size: 16px; font-weight: bold; margin-top: 4px; }
-          table { width: 100%; border-collapse: collapse; font-size: 10px; }
-          thead { background: #1e293b; color: #fff; }
-          th { padding: 7px 5px; text-align: left; font-weight: 600; }
-          td { padding: 6px 5px; border-bottom: 1px solid #e2e8f0; }
-          tr.below td { background: #fef2f2; }
-          tr.belowcost td { background: #fff7ed; }
-          tr.above td { background: #f0fdf4; }
-          .amount { text-align: right; font-family: 'Courier New', monospace; font-weight: bold; }
-          .diff-below { color: #dc2626; text-align: right; font-weight: bold; }
-          .diff-above { color: #16a34a; text-align: right; font-weight: bold; }
-          .loss-tag { display:inline-block; background:#f97316; color:#fff; padding:1px 4px; border-radius:3px; font-size:8px; font-weight:bold; margin-left:3px; }
-          .est { color:#94a3b8; font-size:8px; font-weight:normal; margin-left:3px; }
-          @media (min-width: 640px) { table { font-size: 11px; } }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <h1>Price Deviation Audit</h1>
-          <div class="meta">
-            Shop: ${selectedShopName} | Period: ${deviationRange.from || 'Beginning'} to ${deviationRange.to || 'Present'}<br>
-            Direction: ${deviationDirection} | Generated: ${new Date().toLocaleString()}
-          </div>
-        </div>
-
-        <div class="summary">
-          <div class="card below"><div class="label">Below Reference</div><div class="value">${deviationStats.belowCount}</div></div>
-          <div class="card belowcost"><div class="label">Below Cost (Loss)</div><div class="value">${deviationStats.belowCostCount}</div></div>
-          <div class="card above"><div class="label">Above Reference</div><div class="value">${deviationStats.aboveCount}</div></div>
-        </div>
-
-        <table>
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Receipt</th>
-              <th>Shop</th>
-              <th>Seller</th>
-              <th>Product</th>
-              <th>SKU</th>
-              <th class="amount">Selling Price</th>
-              <th class="amount">Sold At</th>
-              <th class="amount">Diff</th>
-              <th class="amount">Qty</th>
-              <th class="amount">Impact</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${deviations.map(d => `
-              <tr class="${d.belowCost ? 'belowcost' : d.direction === 'BELOW' ? 'below' : 'above'}">
-                <td>${formatDateTime(d.createdAt)}</td>
-                <td><strong>${d.receiptNumber}</strong></td>
-                <td>${d.shopName}</td>
-                <td>${d.sellerName}</td>
-                <td>${d.productName}${d.belowCost ? '<span class="loss-tag">LOSS</span>' : ''}</td>
-                <td style="font-family:monospace;">${d.sku}</td>
-                <td class="amount">${d.referencePrice > 0 ? `${settings.currencySymbol} ${d.referencePrice.toLocaleString()}${!d.usedSnapshot ? '<span class="est">*</span>' : ''}` : '—'}</td>
-                <td class="amount">${settings.currencySymbol} ${d.soldPrice.toLocaleString()}</td>
-                <td class="${d.direction === 'BELOW' ? 'diff-below' : 'diff-above'}">${d.referencePrice > 0 ? `${d.diff > 0 ? '+' : ''}${settings.currencySymbol} ${d.diff.toLocaleString()}` : '—'}</td>
-                <td class="amount">${d.quantity}</td>
-                <td class="${d.direction === 'BELOW' ? 'diff-below' : 'diff-above'}">${d.referencePrice > 0 ? `${d.totalImpact > 0 ? '+' : ''}${settings.currencySymbol} ${d.totalImpact.toLocaleString()}` : '—'}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-
-        <script>window.onload = function() { window.print(); }</script>
-      </body>
-      </html>
-    `;
-
-    printWindow.document.write(printContent);
-    printWindow.document.close();
+    addToast({
+      type: result.success ? 'success' : 'error',
+      title: result.success ? 'Deviations PDF Downloaded' : 'PDF Download Failed',
+      description: result.success
+        ? result.openError
+          ? `Saved to ${result.path}. (${result.openError})`
+          : `Saved to ${result.path} and opened.`
+        : result.error || 'Could not generate price deviations PDF.',
+    });
   };
 
   // ─────────────────────────────────────────────────────────────
-  // Export CSVs
+  // Export CSVs (Saved to Diocres Media on Android)
   // ─────────────────────────────────────────────────────────────
-  const handleExportCSV = () => {
+  const handleExportCSV = async () => {
     const s: any = incomeSummary;
     let csv = `Financial Report - ${selectedShopName}\n`;
     csv += `Period: ${incomeRange.from || 'Beginning'} to ${incomeRange.to || 'Present'}\n\n`;
@@ -599,17 +452,18 @@ export const AdminReports: React.FC = () => {
       csv += `"${se.name}",${se.count},${se.total},${se.profit}\n`;
     });
 
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `financial_report_${selectedShopName.toLowerCase().replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-    addToast({ type: 'success', title: 'Report Exported', description: 'CSV report downloaded successfully.' });
+    const fileName = `financial_report_${selectedShopName.toLowerCase().replace(/\s+/g, '_')}_${toEATYMD()}.csv`;
+    const result = await saveDocumentFile(csv, fileName, 'text/csv;charset=utf-8', true);
+    addToast({
+      type: result.success ? 'success' : 'error',
+      title: result.success ? 'Report Exported' : 'Export Failed',
+      description: result.success
+        ? `Saved to ${result.path}`
+        : result.error || 'Could not save CSV report.',
+    });
   };
 
-  const handleExportDeviationsCSV = () => {
+  const handleExportDeviationsCSV = async () => {
     if (deviations.length === 0) {
       addToast({ type: 'info', title: 'No Deviations', description: 'There are no price deviations in the current filter.' });
       return;
@@ -630,14 +484,15 @@ export const AdminReports: React.FC = () => {
       csv += `"${formatDateTime(d.createdAt)}","${d.receiptNumber}","${d.shopName}","${d.sellerName}","${d.productName}","${d.sku}",${d.referencePrice},${d.soldPrice},${d.purchasePrice},${d.diff},${d.quantity},${d.totalImpact},${d.direction},${d.belowCost ? 'YES' : 'NO'},"${d.usedSnapshot ? 'Snapshot' : 'Current price'}"\n`;
     });
 
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `price_deviations_${selectedShopName.toLowerCase().replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-    addToast({ type: 'success', title: 'Deviations Exported', description: `${deviations.length} deviation(s) saved.` });
+    const fileName = `price_deviations_${selectedShopName.toLowerCase().replace(/\s+/g, '_')}_${toEATYMD()}.csv`;
+    const result = await saveDocumentFile(csv, fileName, 'text/csv;charset=utf-8', true);
+    addToast({
+      type: result.success ? 'success' : 'error',
+      title: result.success ? 'Deviations Exported' : 'Export Failed',
+      description: result.success
+        ? `Saved ${deviations.length} deviation(s) to ${result.path}`
+        : result.error || 'Could not save CSV.',
+    });
   };
 
   // ─────────────────────────────────────────────────────────────
@@ -678,12 +533,12 @@ export const AdminReports: React.FC = () => {
           </button>
 
           <button
-            onClick={handlePrintReport}
+            onClick={handleDownloadReportPdf}
             disabled={isPrinting}
             className="flex-1 flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow transition disabled:opacity-50 active:scale-95"
           >
-            <Printer className="w-3.5 h-3.5" />
-            <span>{isPrinting ? 'Printing...' : 'Print'}</span>
+            <FileDown className="w-3.5 h-3.5" />
+            <span>{isPrinting ? 'Saving PDF...' : 'Download PDF'}</span>
           </button>
         </div>
       </div>
@@ -782,11 +637,11 @@ export const AdminReports: React.FC = () => {
                   <span>Export</span>
                 </button>
                 <button
-                  onClick={handlePrintDeviations}
+                  onClick={handleDownloadDeviationsPdf}
                   className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-semibold shadow transition"
                 >
-                  <Printer className="w-3 h-3" />
-                  <span>Print</span>
+                  <FileDown className="w-3 h-3" />
+                  <span>PDF</span>
                 </button>
               </div>
             ) : null

@@ -353,10 +353,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       description: `Logged in as ${freshUser.role}`,
     });
 
-    // Push any pending items and pull latest data after login
+    // Push any pending items and pull latest data (including updated permissions) after login
     setTimeout(() => {
       pushPendingItems();
-      pullCloudData(false);
+      pullCloudData(true);
     }, 1000);
   };
 

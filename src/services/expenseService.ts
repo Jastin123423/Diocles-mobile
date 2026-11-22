@@ -1,6 +1,7 @@
 import { db } from '../db/storage';
 import { Expense, ExpenseCategory, PaymentMethod, User } from '../types';
 import { generateUUID } from '../utils/crypto';
+import { toEATYMD } from '../utils/formatters';
 
 export class ExpenseService {
   /**
@@ -65,7 +66,7 @@ export class ExpenseService {
       title: desc.trim(),
       amount: Number(params.amount.toFixed(2)),
       paymentMethod: params.paymentMethod || 'CASH',
-      date: params.date || new Date().toISOString().slice(0, 10),
+      date: params.date || toEATYMD(),
       reference: params.reference?.trim(),
       notes: params.notes?.trim(),
       createdByUserId: currentUser.id,

@@ -69,7 +69,9 @@ export const Sidebar: React.FC = () => {
     { id: 'new_sale', label: 'New Sale (POS)', icon: ShoppingCart },
     {
       id: 'products',
-      label: 'Products',
+      label: hasAnyPermission(['canEditProducts', 'canDeleteProducts'])
+        ? 'Products & Categories'
+        : 'Products',
       icon: Package,
       badge: lowStockCount > 0 ? lowStockCount : undefined,
     },
@@ -80,7 +82,7 @@ export const Sidebar: React.FC = () => {
     { id: 'my_sales', label: 'My Sales', icon: History },
     {
       id: 'debts',
-      label: 'Madeni (Debts)',
+      label: hasPermission('canManageDebts') ? 'All Debts (Madeni)' : 'Madeni (Debts)',
       icon: FileText,
       badge:
         overdueDebtsCount > 0

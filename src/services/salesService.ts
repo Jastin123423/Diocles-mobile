@@ -6,6 +6,7 @@ import {
   toLocalYMD,
   parseLocalStartOfDay,
   parseLocalEndOfDay,
+  buildEATDateWithCurrentTime,
 } from '../utils/formatters';
 import { NotificationService } from './notificationService';
 
@@ -54,25 +55,11 @@ export class SalesService {
         };
       }
       if (trimmedDate < todayYMD) {
-        const [y, m, d] = trimmedDate.split('-').map(Number);
-        const candidate = new Date(
-          y,
-          m - 1,
-          d,
-          now.getHours(),
-          now.getMinutes(),
-          now.getSeconds(),
-          now.getMilliseconds()
-        );
+        const candidate = buildEATDateWithCurrentTime(trimmedDate, now);
         if (isNaN(candidate.getTime())) {
           return { success: false, error: 'Invalid calendar date selected.' };
         }
-        // Ensure both local date and UTC ISO date prefix match the chosen calendar day
-        if (candidate.toISOString().slice(0, 10) === trimmedDate) {
-          saleDateObj = candidate;
-        } else {
-          saleDateObj = new Date(Date.UTC(y, m - 1, d, 12, 0, 0, 0));
-        }
+        saleDateObj = candidate;
         isBackdated = true;
       }
     }
@@ -284,8 +271,8 @@ export class SalesService {
     voidReason: string,
     currentUser: User
   ): { success: boolean; error?: string } {
-    if (currentUser.role !== 'ADMIN') {
-      return { success: false, error: 'Permission Denied: Only Admin can void a sale.' };
+    if (currentUser.role !== 'ADMIN' && !currentUser.permissions?.canDeleteSales) {
+      return { success: false, error: 'Permission Denied: You do not have permission to void a sale.' };
     }
 
     if (!voidReason?.trim()) {
@@ -717,7 +704,12 @@ export class SalesService {
       return [];
     }
 
-    if (currentUser.role === 'SELLER') {
+    const canViewAllSales =
+      currentUser.role === 'ADMIN' ||
+      !!currentUser.permissions?.canEditSales ||
+      !!currentUser.permissions?.canDeleteSales;
+
+    if (!canViewAllSales) {
       sales = sales.filter(s => s.sellerId === currentUser.id);
     } else if (options.sellerId && options.sellerId !== 'ALL') {
       sales = sales.filter(s => s.sellerId === options.sellerId);
@@ -769,7 +761,12 @@ export class SalesService {
       .find(s => s.receiptNumber.toLowerCase() === receiptNumber.toLowerCase());
     if (!sale) return undefined;
 
-    if (currentUser.role === 'SELLER' && sale.sellerId !== currentUser.id) {
+    const canViewAllSales =
+      currentUser.role === 'ADMIN' ||
+      !!currentUser.permissions?.canEditSales ||
+      !!currentUser.permissions?.canDeleteSales;
+
+    if (!canViewAllSales && sale.sellerId !== currentUser.id) {
       return undefined;
     }
     return sale;

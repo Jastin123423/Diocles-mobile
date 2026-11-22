@@ -25,7 +25,8 @@ interface PurchaseItemInput {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Inline ProductSearchSelect — mobile-optimized bottom-sheet
+// Persistent PurchaseProductSearchBar — always visible so user
+// can search and select multiple products continuously
 // ─────────────────────────────────────────────────────────────
 interface ProductLike {
   id: string;
@@ -37,208 +38,137 @@ interface ProductLike {
   sellingPrice?: number;
 }
 
-const ProductSearchSelect: React.FC<{
+const PurchaseProductSearchBar: React.FC<{
   products: ProductLike[];
-  value: string;
-  onChange: (productId: string) => void;
+  selectedProductIds: Set<string>;
+  onSelectProduct: (product: ProductLike) => void;
   currencySymbol?: string;
   placeholder?: string;
-}> = ({ products, value, onChange, currencySymbol = 'TSh', placeholder = 'Search name or SKU...' }) => {
-  const [isOpen, setIsOpen] = useState(false);
+  autoFocus?: boolean;
+}> = ({
+  products,
+  selectedProductIds,
+  onSelectProduct,
+  currencySymbol = 'TSh',
+  placeholder = 'Search product by name or SKU to add...',
+  autoFocus = false,
+}) => {
   const [query, setQuery] = useState('');
+  const [isFocused, setIsFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const selectedProduct = useMemo(
-    () => products.find(p => p.id === value),
-    [products, value]
-  );
-
-  // Filter — multi-token, name + SKU, capped at 100 for perf
+  // Filter — multi-token, name + SKU, capped at 50 for snappy performance
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return products.slice(0, 50);
+    if (!q) return [];
     const tokens = q.split(/\s+/);
     return products
       .filter(p => {
         const hay = `${p.name} ${p.sku}`.toLowerCase();
         return tokens.every(t => hay.includes(t));
       })
-      .slice(0, 100);
+      .slice(0, 50);
   }, [products, query]);
 
-  // Autofocus search input on open
   useEffect(() => {
-    if (isOpen) {
-      setTimeout(() => inputRef.current?.focus(), 50);
-    } else {
-      setQuery('');
+    if (autoFocus) {
+      setTimeout(() => inputRef.current?.focus(), 60);
     }
-  }, [isOpen]);
+  }, [autoFocus]);
 
-  // Lock body scroll while sheet is open
-  useEffect(() => {
-    if (!isOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, [isOpen]);
-
-  const handleSelect = (productId: string) => {
-    onChange(productId);
-    setIsOpen(false);
+  const handleSelect = (product: ProductLike) => {
+    onSelectProduct(product);
+    setQuery('');
+    setTimeout(() => inputRef.current?.focus(), 20);
   };
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setIsOpen(true)}
-        className="w-full flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-left transition active:bg-slate-800"
-      >
-        <span className="flex items-center gap-2 min-w-0 flex-1">
-          <Package className="w-4 h-4 text-slate-500 shrink-0" />
-          {selectedProduct ? (
-            <span className="min-w-0">
-              <span className="block text-white font-medium truncate leading-tight text-xs">
-                {selectedProduct.name}
-              </span>
-              <span className="block text-[10px] text-slate-500 font-mono leading-tight mt-0.5">
-                {selectedProduct.sku} • Stock: {selectedProduct.currentStock} {selectedProduct.unit}
-              </span>
-            </span>
-          ) : (
-            <span className="text-slate-500 truncate text-xs">Select a product...</span>
-          )}
-        </span>
-        <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-      </button>
-
-      {isOpen && (
-        <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center">
-          <div
-            className="absolute inset-0 bg-slate-950/70 backdrop-blur-sm animate-in fade-in"
-            onClick={() => setIsOpen(false)}
-          />
-
-          <div
-            className="
-              relative bg-slate-900 border border-slate-800
-              rounded-t-2xl sm:rounded-2xl
-              w-full sm:max-w-md
-              shadow-2xl
-              max-h-[85vh] sm:max-h-[80vh]
-              flex flex-col
-              animate-in fade-in slide-in-from-bottom-4 sm:zoom-in-95
-            "
+    <div className="space-y-1.5">
+      <div className="relative">
+        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => setTimeout(() => setIsFocused(false), 180)}
+          placeholder={placeholder}
+          inputMode="search"
+          autoComplete="off"
+          className="w-full bg-slate-950 border border-slate-700 rounded-lg pl-9 pr-8 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+        />
+        {query && (
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              inputRef.current?.focus();
+            }}
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1"
+            aria-label="Clear search"
           >
-            <div className="sm:hidden flex justify-center pt-2 pb-1">
-              <span className="w-10 h-1 rounded-full bg-slate-700" />
-            </div>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
 
-            <div className="p-3 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    value={query}
-                    onChange={e => setQuery(e.target.value)}
-                    placeholder={placeholder}
-                    inputMode="search"
-                    autoComplete="off"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-9 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
-                  {query && (
-                    <button
-                      type="button"
-                      onClick={() => setQuery('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white p-1"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+      {query.trim() ? (
+        <div className="max-h-52 overflow-y-auto rounded-lg bg-slate-950 border border-slate-700/90 divide-y divide-slate-800/70 shadow-xl">
+          {filtered.length === 0 ? (
+            <div className="px-3 py-4 text-center text-[11px] text-slate-500">
+              No products match &quot;{query.trim()}&quot;
+            </div>
+          ) : (
+            filtered.map(p => {
+              const isAdded = selectedProductIds.has(p.id);
+              return (
                 <button
+                  key={p.id}
                   type="button"
-                  onClick={() => setIsOpen(false)}
-                  className="text-slate-400 hover:text-white p-1.5 rounded-lg shrink-0"
-                  aria-label="Close"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => handleSelect(p)}
+                  className="group w-full text-left px-3 py-2.5 hover:bg-slate-800/80 active:bg-slate-800 transition flex items-center justify-between gap-2"
                 >
-                  <X className="w-5 h-5" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-medium text-white truncate">{p.name}</span>
+                      {isAdded && (
+                        <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold shrink-0 flex items-center gap-0.5">
+                          <Check className="w-2.5 h-2.5" />
+                          Added
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center flex-wrap gap-x-3 gap-y-0.5 mt-0.5 text-[10px] text-slate-400 font-mono">
+                      <span>{p.sku}</span>
+                      <span className={p.currentStock <= 0 ? 'text-rose-400' : 'text-slate-400'}>
+                        Stock: {p.currentStock} {p.unit}
+                      </span>
+                      {p.purchasePrice !== undefined && p.purchasePrice !== null && (
+                        <span className="text-amber-400/90">
+                          Cost: {formatCurrency(p.purchasePrice, currencySymbol)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <span className="w-6 h-6 rounded-lg bg-blue-600/25 group-hover:bg-blue-600 text-blue-300 group-hover:text-white flex items-center justify-center shrink-0 transition">
+                    <Plus className="w-3.5 h-3.5" />
+                  </span>
                 </button>
-              </div>
-              <p className="text-[10px] text-slate-500 mt-1.5">
-                {query
-                  ? `${filtered.length} match${filtered.length === 1 ? '' : 'es'}`
-                  : `Showing first ${filtered.length} of ${products.length} — type to search`}
-              </p>
-            </div>
-
-            <div className="overflow-y-auto flex-1 overscroll-contain">
-              {filtered.length === 0 ? (
-                <div className="p-8 text-center">
-                  <Package className="w-9 h-9 mx-auto text-slate-600 mb-2" />
-                  <p className="text-sm text-slate-400">No products match "{query}"</p>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Try a shorter search or check the SKU
-                  </p>
-                </div>
-              ) : (
-                filtered.map(p => {
-                  const isSelected = p.id === value;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => handleSelect(p.id)}
-                      className={`w-full text-left px-3 py-3 border-b border-slate-800/60 last:border-b-0 transition active:bg-slate-800/80 ${
-                        isSelected ? 'bg-slate-800/40' : 'hover:bg-slate-800/40'
-                      }`}
-                    >
-                      <div className="flex items-start gap-2">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium text-white truncate">
-                              {p.name}
-                            </span>
-                            {isSelected && (
-                              <Check className="w-4 h-4 text-blue-400 shrink-0" />
-                            )}
-                          </div>
-                          <div className="flex items-center flex-wrap gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-500 font-mono">
-                            <span>{p.sku}</span>
-                            <span
-                              className={
-                                p.currentStock <= 0 ? 'text-rose-400' : 'text-slate-500'
-                              }
-                            >
-                              Stock: {p.currentStock} {p.unit}
-                            </span>
-                            {p.purchasePrice !== undefined && p.purchasePrice !== null && (
-                              <span className="text-amber-400/80">
-                                Cost: {formatCurrency(p.purchasePrice, currencySymbol)}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            <div className="px-3 py-2 border-t border-slate-800 bg-slate-950/60 text-[10px] text-slate-500 flex items-center justify-between">
-              <span>Tap a product to select</span>
-              <span>{products.length} products</span>
-            </div>
-          </div>
+              );
+            })
+          )}
         </div>
+      ) : (
+        isFocused && (
+          <p className="text-[10px] text-slate-500 px-1">
+            Type product name or SKU to search and add multiple products ({products.length} available)
+          </p>
+        )
       )}
-    </>
+    </div>
   );
 };
 
@@ -356,16 +286,7 @@ export const AdminPurchases: React.FC = () => {
     setIsEditMode(false);
     setEditingPurchase(null);
 
-    const prodList = dbState.products.filter(p => p.shopId === targetShop);
-    const initialProd = prodList[0] || dbState.products[0];
-
-    setItems([
-      {
-        productId: initialProd?.id || '',
-        quantity: '',
-        unitCost: initialProd?.purchasePrice ? initialProd.purchasePrice.toString() : '',
-      },
-    ]);
+    setItems([]);
     setFormError('');
     setIsModalOpen(true);
   };
@@ -391,16 +312,38 @@ export const AdminPurchases: React.FC = () => {
     setIsModalOpen(true);
   };
 
-  const addItemRow = () => {
-    const prodList = dbState.products.filter(p => !purchaseShopId || p.shopId === purchaseShopId);
-    const prod = prodList[0] || dbState.products[0];
+  const selectedProductIds = useMemo(
+    () => new Set(items.map(i => i.productId).filter(Boolean)),
+    [items]
+  );
+
+  const handleSelectPurchaseProduct = (product: ProductLike) => {
+    setFormError('');
+    const existingIndex = items.findIndex(i => i.productId === product.id);
+    if (existingIndex !== -1) {
+      // Move existing item to the top so user can quickly update its qty/cost
+      setItems(prev => {
+        const target = prev[existingIndex];
+        return [target, ...prev.filter((_, idx) => idx !== existingIndex)];
+      });
+      addToast({
+        type: 'info',
+        title: 'Already Added',
+        description: `${product.name} is already in your purchase list — adjust its quantity below.`,
+      });
+      return;
+    }
+
     setItems(prev => [
-      ...prev,
       {
-        productId: prod?.id || '',
+        productId: product.id,
         quantity: '',
-        unitCost: prod?.purchasePrice ? prod.purchasePrice.toString() : '',
+        unitCost:
+          product.purchasePrice !== undefined && product.purchasePrice !== null
+            ? product.purchasePrice.toString()
+            : '',
       },
+      ...prev,
     ]);
   };
 
@@ -833,96 +776,120 @@ export const AdminPurchases: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-2">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
                   <label className="block text-slate-300 font-semibold uppercase tracking-wider text-[11px]">
                     {isEditMode ? 'Correct Items' : 'Received Items'}
                   </label>
-                  <button
-                    type="button"
-                    onClick={addItemRow}
-                    className="flex items-center gap-1 text-blue-400 hover:text-blue-300 font-semibold"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Item</span>
-                  </button>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                    {items.length} {items.length === 1 ? 'item' : 'items'} selected
+                  </span>
                 </div>
 
                 {isEditMode && (
-                  <div className="mb-2 p-2 rounded bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[10px]">
+                  <div className="p-2 rounded bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[10px]">
                     ⚠️ Changing quantities recalculates stock. Old quantities will be reversed and
                     new ones applied.
                   </div>
                 )}
 
-                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                  {items.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-2"
-                    >
-                      <ProductSearchSelect
-                        products={shopProducts.length > 0 ? shopProducts : dbState.products}
-                        value={item.productId}
-                        onChange={productId => updateItemRow(idx, 'productId', productId)}
-                        currencySymbol={settings.currencySymbol}
-                        placeholder="Search name or SKU..."
-                      />
+                {/* Persistent search bar — stays visible so user can add multiple products */}
+                <PurchaseProductSearchBar
+                  products={shopProducts.length > 0 ? shopProducts : dbState.products}
+                  selectedProductIds={selectedProductIds}
+                  onSelectProduct={handleSelectPurchaseProduct}
+                  currencySymbol={settings.currencySymbol}
+                  placeholder="Search product by name or SKU to add..."
+                  autoFocus={!isEditMode}
+                />
 
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1">
-                          <label className="block text-slate-500 text-[10px] mb-0.5">Qty</label>
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            min="0"
-                            value={item.quantity}
-                            onChange={e => updateItemRow(idx, 'quantity', e.target.value)}
-                            placeholder="0"
-                            className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-2 text-white font-mono text-xs text-center"
-                          />
-                        </div>
+                {items.length === 0 ? (
+                  <div className="p-4 rounded-lg bg-slate-950/60 border border-dashed border-slate-800 text-center">
+                    <Package className="w-6 h-6 text-slate-600 mx-auto mb-1" />
+                    <p className="text-[11px] text-slate-400">
+                      Search above and tap products to add them to this purchase.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                    {items.map((item, idx) => {
+                      const prod = dbState.products.find(p => p.id === item.productId);
+                      return (
+                        <div
+                          key={item.productId || idx}
+                          className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <Package className="w-4 h-4 text-blue-400 shrink-0" />
+                              <div className="min-w-0">
+                                <div className="text-white font-semibold truncate leading-tight text-xs">
+                                  {prod?.name || 'Unknown Product'}
+                                </div>
+                                {prod && (
+                                  <div className="text-[10px] text-slate-400 font-mono leading-tight mt-0.5">
+                                    {prod.sku} • Stock: {prod.currentStock} {prod.unit}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
 
-                        <div className="flex-1">
-                          <label className="block text-slate-500 text-[10px] mb-0.5">
-                            Unit Cost ({settings.currencySymbol})
-                          </label>
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="0.01"
-                            min="0"
-                            value={item.unitCost}
-                            onChange={e => updateItemRow(idx, 'unitCost', e.target.value)}
-                            placeholder="0"
-                            className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-2 text-white font-mono text-xs"
-                          />
-                        </div>
+                            <button
+                              type="button"
+                              onClick={() => removeItemRow(idx)}
+                              className="text-slate-500 hover:text-rose-400 p-1.5 rounded-lg hover:bg-rose-500/10 shrink-0 transition"
+                              title="Remove item"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
 
-                        <div className="flex flex-col items-end justify-end pb-1 min-w-[70px]">
-                          <label className="text-slate-500 text-[10px] mb-0.5">Subtotal</label>
-                          <div className="font-mono font-bold text-white text-xs truncate">
-                            {formatCurrency(
-                              (parseFloat(item.quantity as string) || 0) *
-                                (parseFloat(item.unitCost as string) || 0),
-                              settings.currencySymbol
-                            )}
+                          <div className="flex items-center gap-2">
+                            <div className="flex-1">
+                              <label className="block text-slate-500 text-[10px] mb-0.5">Qty</label>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                min="0"
+                                value={item.quantity}
+                                onChange={e => updateItemRow(idx, 'quantity', e.target.value)}
+                                placeholder="0"
+                                className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-2 text-white font-mono text-xs text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              />
+                            </div>
+
+                            <div className="flex-1">
+                              <label className="block text-slate-500 text-[10px] mb-0.5">
+                                Unit Cost ({settings.currencySymbol})
+                              </label>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                step="0.01"
+                                min="0"
+                                value={item.unitCost}
+                                onChange={e => updateItemRow(idx, 'unitCost', e.target.value)}
+                                placeholder="0"
+                                className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-2 text-white font-mono text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              />
+                            </div>
+
+                            <div className="flex flex-col items-end justify-end pb-1 min-w-[70px]">
+                              <label className="text-slate-500 text-[10px] mb-0.5">Subtotal</label>
+                              <div className="font-mono font-bold text-white text-xs truncate">
+                                {formatCurrency(
+                                  (parseFloat(item.quantity as string) || 0) *
+                                    (parseFloat(item.unitCost as string) || 0),
+                                  settings.currencySymbol
+                                )}
+                              </div>
+                            </div>
                           </div>
                         </div>
-
-                        {items.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => removeItemRow(idx)}
-                            className="mt-3 text-slate-500 hover:text-rose-400 p-1.5"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-3 pt-2">

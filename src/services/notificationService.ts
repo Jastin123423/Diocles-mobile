@@ -1,17 +1,15 @@
 import { db } from '../db/storage';
 import { AppNotification, NotificationType, NotificationCategory, User, Product } from '../types';
 import { DebtService } from './debtService';
+import { toEATYMD, getEATDateOffsetYMD } from '../utils/formatters';
 
 export class NotificationService {
   private static getTodayStr(): string {
-    const d = new Date();
-    return d.toISOString().slice(0, 10);
+    return toEATYMD();
   }
 
   private static getTomorrowStr(): string {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    return d.toISOString().slice(0, 10);
+    return getEATDateOffsetYMD(1);
   }
 
   /**

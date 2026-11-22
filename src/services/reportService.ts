@@ -255,7 +255,7 @@ export class ReportService {
     });
 
     filteredExpenses.forEach(exp => {
-      const day = exp.date ? exp.date.slice(0, 10) : new Date().toISOString().slice(0, 10);
+      const day = exp.date ? exp.date.slice(0, 10) : toLocalYMD(new Date());
       if (!dailyMap[day]) {
         dailyMap[day] = { date: day, sales: 0, profit: 0, expenses: 0 };
       }

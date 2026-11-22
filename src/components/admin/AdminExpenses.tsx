@@ -20,7 +20,14 @@ import {
 import { useApp } from '../../context/AppContext';
 import { ExpenseService } from '../../services/expenseService';
 import { PaymentMethod, Expense } from '../../types';
-import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import {
+  formatCurrency,
+  formatDateTime,
+  toEATYMD,
+  getEATDateOffsetYMD,
+  getEATMonthStartYMD,
+  getEATYearStartYMD,
+} from '../../utils/formatters';
 import { formatPriceInput, parsePriceInput } from '../../utils/priceInput';
 
 const DEFAULT_EXPENSE_CATEGORIES: { id: string; label: string; isCustom?: boolean }[] = [
@@ -109,33 +116,29 @@ export const AdminExpenses: React.FC = () => {
     localStorage.setItem(CUSTOM_CATEGORIES_KEY, JSON.stringify(cats));
   };
 
-  // Date range
+  // Date range (East Africa Time, UTC+3)
   const dateRange = useMemo(() => {
-    const now = new Date();
+    const todayStr = toEATYMD();
     switch (periodFilter) {
       case 'today': {
-        const d = now.toISOString().slice(0, 10);
-        return { from: d, to: d };
+        return { from: todayStr, to: todayStr };
       }
       case 'week': {
-        const past = new Date(now.getTime() - 7 * 86400000);
         return {
-          from: past.toISOString().slice(0, 10),
-          to: now.toISOString().slice(0, 10),
+          from: getEATDateOffsetYMD(-6),
+          to: todayStr,
         };
       }
       case 'month': {
-        const past = new Date(now.getFullYear(), now.getMonth(), 1);
         return {
-          from: past.toISOString().slice(0, 10),
-          to: now.toISOString().slice(0, 10),
+          from: getEATMonthStartYMD(),
+          to: todayStr,
         };
       }
       case 'year': {
-        const past = new Date(now.getFullYear(), 0, 1);
         return {
-          from: past.toISOString().slice(0, 10),
-          to: now.toISOString().slice(0, 10),
+          from: getEATYearStartYMD(),
+          to: todayStr,
         };
       }
       case 'custom':

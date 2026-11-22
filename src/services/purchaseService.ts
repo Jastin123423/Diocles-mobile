@@ -1,7 +1,7 @@
 import { db } from '../db/storage';
 import { Purchase, PurchaseItem, PaymentStatus, User } from '../types';
 import { generateUUID } from '../utils/crypto';
-import { generatePurchaseNumber } from '../utils/formatters';
+import { generatePurchaseNumber, toEATYMD } from '../utils/formatters';
 
 export interface PurchaseItemInput {
   productId: string;
@@ -135,7 +135,7 @@ export class PurchaseService {
       shopName: shop.name,
       purchaseNumber,
       supplierName: finalSupplierName,
-      date: params.date || new Date().toISOString().slice(0, 10),
+      date: params.date || toEATYMD(),
       items: purchaseItems,
       totalAmount,
       paymentStatus: params.paymentStatus,
@@ -212,7 +212,11 @@ export class PurchaseService {
     const current = purchases[index];
 
     // Check permissions
-    if (currentUser.role !== 'ADMIN' && current.createdByUserId !== currentUser.id) {
+    if (
+      currentUser.role !== 'ADMIN' &&
+      !currentUser.permissions?.canRecordPurchases &&
+      current.createdByUserId !== currentUser.id
+    ) {
       return {
         success: false,
         error: 'Permission Denied: You can only update purchases you created.',

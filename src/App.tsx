@@ -5,6 +5,7 @@ import { Sidebar } from './components/common/Sidebar';
 import { MobileDrawer } from './components/common/MobileDrawer';
 import { MobileBottomNav } from './components/common/MobileBottomNav';
 import { ReceiptModal } from './components/common/ReceiptModal';
+import { PdfViewerModal } from './components/common/PdfViewerModal';
 import { ToastContainer } from './components/common/ToastContainer';
 import { LoginView } from './components/auth/LoginView';
 
@@ -59,6 +60,9 @@ const MainLayout: React.FC = () => {
         case 'new_sale':
           return <NewSalePOS />;
         case 'products':
+          if (permissions.canEditProducts || permissions.canDeleteProducts) {
+            return <AdminProducts />;
+          }
           return <SellerProducts />;
         case 'purchases':
           // Sellers can always view/record purchases
@@ -156,6 +160,7 @@ const MainLayout: React.FC = () => {
       <MobileDrawer isOpen={isMobileDrawerOpen} onClose={() => setIsMobileDrawerOpen(false)} />
       <MobileBottomNav onOpenMenu={() => setIsMobileDrawerOpen(true)} />
       <ReceiptModal />
+      <PdfViewerModal />
       <ToastContainer />
     </div>
   );
