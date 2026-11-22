@@ -18,11 +18,13 @@ import {
   AlertTriangle,
   Loader2,
   TrendingUp,
+  Calendar,
+  RotateCcw,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { SalesService } from '../../services/salesService';
 import { Product, PaymentMethod } from '../../types';
-import { formatCurrency } from '../../utils/formatters';
+import { formatCurrency, toLocalYMD } from '../../utils/formatters';
 import { ProductThumbnail } from '../common/ProductThumbnail';
 import { ProductImageViewerModal } from '../common/ProductImageViewerModal';
 
@@ -65,6 +67,58 @@ export const NewSalePOS: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
   const [isViewerOpen, setIsViewerOpen] = useState(false);
+
+  // Sale date selector (defaults to today; allows recording past-date sales)
+  const todayYMD = toLocalYMD(new Date());
+  const yesterdayYMD = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return toLocalYMD(d);
+  }, [todayYMD]);
+  const [saleDate, setSaleDate] = useState<string>(() => toLocalYMD(new Date()));
+  const [showDatePicker, setShowDatePicker] = useState(false);
+
+  const isBackdated = saleDate < todayYMD;
+  const isYesterday = saleDate === yesterdayYMD;
+
+  const formatSaleDateShort = (ymd: string) => {
+    if (ymd === todayYMD) return 'Today';
+    if (ymd === yesterdayYMD) return 'Yesterday';
+    const [y, m, d] = ymd.split('-').map(Number);
+    if (!y || !m || !d) return ymd;
+    return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+    });
+  };
+
+  const formatSaleDateFull = (ymd: string) => {
+    const [y, m, d] = ymd.split('-').map(Number);
+    if (!y || !m || !d) return ymd;
+    return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  };
+
+  const handleSaleDateChange = (nextDate: string) => {
+    if (!nextDate) {
+      setSaleDate(todayYMD);
+      return;
+    }
+    if (nextDate > todayYMD) {
+      addToast({
+        type: 'warning',
+        title: 'Future Date Not Allowed',
+        description: 'You can only record sales for today or past dates.',
+      });
+      setSaleDate(todayYMD);
+      return;
+    }
+    setSaleDate(nextDate);
+  };
 
   // Pagination
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -454,6 +508,15 @@ export const NewSalePOS: React.FC = () => {
       return;
     }
 
+    if (saleDate > todayYMD) {
+      addToast({
+        type: 'error',
+        title: 'Invalid Sale Date',
+        description: 'Cannot record a sale for a future date.',
+      });
+      return;
+    }
+
     setIsProcessing(true);
 
     const result = SalesService.createSale(
@@ -469,6 +532,7 @@ export const NewSalePOS: React.FC = () => {
         discount: overallDiscount,
         amountReceived: tender,
         notes: saleNotes,
+        saleDate,
       },
       currentUser
     );
@@ -478,8 +542,12 @@ export const NewSalePOS: React.FC = () => {
     if (result.success && result.sale) {
       addToast({
         type: 'success',
-        title: 'Sale Completed Successfully',
-        description: `Receipt #${result.sale.receiptNumber} generated. Inventory updated.`,
+        title: isBackdated
+          ? `Sale Recorded (${formatSaleDateShort(saleDate)})`
+          : 'Sale Completed Successfully',
+        description: isBackdated
+          ? `Receipt #${result.sale.receiptNumber} saved under ${formatSaleDateFull(saleDate)}. Inventory updated.`
+          : `Receipt #${result.sale.receiptNumber} generated. Inventory updated.`,
       });
       showReceipt(result.sale);
       clearCart();
@@ -732,6 +800,46 @@ export const NewSalePOS: React.FC = () => {
           </div>
         </div>
 
+        {/* Sale Date Indicator / Quick Switch in Checkout */}
+        <div
+          className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-xs ${
+            isBackdated
+              ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+              : 'bg-slate-900 border-slate-800 text-slate-300'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Calendar className={`w-3.5 h-3.5 shrink-0 ${isBackdated ? 'text-amber-400' : 'text-slate-400'}`} />
+            <span className="text-[11px] font-semibold truncate">
+              {isBackdated ? `Past Date: ${formatSaleDateFull(saleDate)}` : 'Sale Date: Today'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <input
+              type="date"
+              max={todayYMD}
+              value={saleDate}
+              onChange={e => handleSaleDateChange(e.target.value)}
+              aria-label="Checkout sale date"
+              className={`bg-slate-950 border rounded-lg px-2 py-1 text-[11px] font-mono text-white focus:outline-none focus:ring-1 ${
+                isBackdated
+                  ? 'border-amber-500/50 focus:ring-amber-400'
+                  : 'border-slate-700 focus:ring-blue-500'
+              }`}
+            />
+            {isBackdated && (
+              <button
+                type="button"
+                onClick={() => setSaleDate(todayYMD)}
+                className="p-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 transition"
+                title="Reset to Today"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
         <button
           id="complete-sale-btn"
           onClick={handleCompleteSale}
@@ -740,7 +848,11 @@ export const NewSalePOS: React.FC = () => {
           style={{ backgroundColor: sellerColor.primary }}
         >
           <CheckCircle className="w-5 h-5" />
-          <span>Kamilisha Mauzo ({formatCurrency(totalAmount, settings.currencySymbol)})</span>
+          <span>
+            {isBackdated
+              ? `Rekodi Mauzo (${formatSaleDateShort(saleDate)}) • ${formatCurrency(totalAmount, settings.currencySymbol)}`
+              : `Kamilisha Mauzo (${formatCurrency(totalAmount, settings.currencySymbol)})`}
+          </span>
         </button>
       </div>
     </div>
@@ -765,8 +877,25 @@ export const NewSalePOS: React.FC = () => {
             </div>
 
             <button
+              id="pos-sale-date-btn"
+              type="button"
+              onClick={() => setShowDatePicker(prev => !prev)}
+              className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold transition shrink-0 active:scale-95 ${
+                isBackdated
+                  ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 hover:bg-amber-500/30'
+                  : showDatePicker
+                  ? 'bg-blue-600/20 border-blue-500/50 text-blue-300'
+                  : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white hover:bg-slate-700'
+              }`}
+              title="Select sale date (Today or past date)"
+            >
+              <Calendar className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">{formatSaleDateShort(saleDate)}</span>
+            </button>
+
+            <button
               onClick={() => setShowMobileBarcode(!showMobileBarcode)}
-              className="lg:hidden p-2 rounded-xl bg-slate-800 text-slate-300 border border-slate-700 hover:text-white"
+              className="lg:hidden p-2 rounded-xl bg-slate-800 text-slate-300 border border-slate-700 hover:text-white shrink-0"
               title="Barcode Scanner"
             >
               <Barcode className="w-4 h-4" />
@@ -785,6 +914,101 @@ export const NewSalePOS: React.FC = () => {
               />
             </form>
           </div>
+
+          {/* Calendar / Past Sale Date Picker Panel */}
+          {showDatePicker && (
+            <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2 animate-in fade-in duration-150">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+                  <Calendar className="w-3.5 h-3.5 text-blue-400" />
+                  <span>Tarehe ya Mauzo (Sale Date)</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowDatePicker(false)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                  title="Close calendar"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaleDate(todayYMD);
+                    setShowDatePicker(false);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition active:scale-95 ${
+                    saleDate === todayYMD
+                      ? 'bg-blue-600 border-blue-500 text-white'
+                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  Today (Leo)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaleDate(yesterdayYMD);
+                    setShowDatePicker(false);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition active:scale-95 ${
+                    isYesterday
+                      ? 'bg-amber-600 border-amber-500 text-white'
+                      : 'bg-slate-900 border-slate-800 text-amber-300 hover:bg-amber-500/15 hover:border-amber-500/40'
+                  }`}
+                >
+                  Yesterday (Jana)
+                </button>
+                <div className="flex-1 min-w-[145px]">
+                  <input
+                    id="pos-sale-date-input"
+                    type="date"
+                    max={todayYMD}
+                    value={saleDate}
+                    onChange={e => handleSaleDateChange(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              <p className="text-[10px] text-slate-500">
+                Select yesterday or any past date to record missed sales so they appear under that date in Sales Transactions.
+              </p>
+            </div>
+          )}
+
+          {/* Active Backdated Sale Banner */}
+          {isBackdated && !showDatePicker && (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-[11px] text-amber-200">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">
+                  Recording sales for{' '}
+                  <strong className="text-amber-100">{formatSaleDateFull(saleDate)}</strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowDatePicker(true)}
+                  className="px-2 py-0.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-semibold transition"
+                >
+                  Change
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSaleDate(todayYMD)}
+                  className="px-2 py-0.5 rounded-md bg-slate-900/80 hover:bg-slate-800 text-slate-200 font-semibold flex items-center gap-1 transition"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Today</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {showMobileBarcode && (
             <form onSubmit={handleBarcodeSubmit} className="lg:hidden flex items-center gap-2 animate-in fade-in">
@@ -999,7 +1223,14 @@ export const NewSalePOS: React.FC = () => {
                 {cartItemsLabel}
               </div>
               <div className="text-left">
-                <div className="text-[11px] text-blue-100">Kikapu cha Mauzo</div>
+                <div className="text-[11px] text-blue-100 flex items-center gap-1.5">
+                  <span>Kikapu cha Mauzo</span>
+                  {isBackdated && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-400/25 text-amber-200 text-[9px] font-bold">
+                      {formatSaleDateShort(saleDate)}
+                    </span>
+                  )}
+                </div>
                 <div className="text-sm font-extrabold font-mono text-white">
                   {formatCurrency(totalAmount, settings.currencySymbol)}
                 </div>

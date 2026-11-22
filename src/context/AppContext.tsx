@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useRef } from 'react';
 import { db, DatabaseState } from '../db/storage';
-import { AuthService } from '../services/authService';
+import { AuthService, INACTIVITY_TIMEOUT_MS } from '../services/authService';
 import { SyncService, SyncState } from '../services/syncService';
 import { CloudflareApi } from '../services/cloudflareApi';
 import { User, Sale, ToastMessage, Shop } from '../types';
@@ -41,13 +41,28 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
+    // Enforce 1-hour inactivity timeout on app startup / wake
+    if (AuthService.isSessionExpired(INACTIVITY_TIMEOUT_MS)) {
+      AuthService.logout({
+        clearRemember: true,
+        reason: 'Automatic sign-out after 1 hour of inactivity',
+      });
+      return null;
+    }
+
     // Check active session first
     const active = AuthService.getActiveUser();
-    if (active) return active;
+    if (active) {
+      AuthService.touchActivity();
+      return active;
+    }
 
     // Check remembered user
     const remembered = AuthService.getRememberedUser();
-    if (remembered) return remembered;
+    if (remembered) {
+      AuthService.touchActivity();
+      return remembered;
+    }
 
     return null;
   });
@@ -317,6 +332,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     AuthService.setActiveUser(freshUser);
+    AuthService.touchActivity();
     setCurrentUser(freshUser);
 
     if (freshUser.role === 'ADMIN') {
@@ -350,6 +366,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     AuthService.logout();
     setCurrentUser(null);
+    setActiveReceipt(null);
     setActiveTab('dashboard');
     addToast({
       type: 'info',
@@ -357,6 +374,107 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       description: 'Session ended securely.',
     });
   };
+
+  // 5. Automatic sign-out after 1 hour of system inactivity
+  useEffect(() => {
+    if (!currentUser) return;
+
+    let lastRecordedActivity = AuthService.getLastActivity() || Date.now();
+    AuthService.touchActivity(lastRecordedActivity);
+    let lastStorageWrite = Date.now();
+    let hasSignedOut = false;
+
+    const performAutoSignOut = () => {
+      if (hasSignedOut) return;
+      hasSignedOut = true;
+
+      pushPendingItems();
+      AuthService.logout({
+        clearRemember: true,
+        reason: 'Automatic sign-out after 1 hour of inactivity',
+      });
+      setCurrentUser(null);
+      setActiveReceipt(null);
+      setActiveTab('dashboard');
+      setToasts(prev => [
+        ...prev,
+        {
+          id: Date.now().toString() + Math.random().toString(36).substring(2, 6),
+          type: 'warning',
+          title: 'Session Timed Out',
+          description: 'You were automatically signed out after 1 hour of inactivity.',
+        },
+      ]);
+    };
+
+    const checkInactivity = () => {
+      const storedLast = AuthService.getLastActivity();
+      const effectiveLast = Math.max(lastRecordedActivity, storedLast);
+      if (Date.now() - effectiveLast >= INACTIVITY_TIMEOUT_MS) {
+        performAutoSignOut();
+      }
+    };
+
+    const handleUserActivity = () => {
+      const now = Date.now();
+      // If the device woke up after being idle >= 1 hour, sign out immediately instead of extending session
+      const storedLast = AuthService.getLastActivity();
+      const effectiveLast = Math.max(lastRecordedActivity, storedLast);
+      if (now - effectiveLast >= INACTIVITY_TIMEOUT_MS) {
+        performAutoSignOut();
+        return;
+      }
+
+      lastRecordedActivity = now;
+      // Throttle localStorage writes to once every 15 seconds
+      if (now - lastStorageWrite >= 15000) {
+        AuthService.touchActivity(now);
+        lastStorageWrite = now;
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkInactivity();
+      }
+    };
+
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key === 'omnibiz_last_activity_at' && e.newValue) {
+        const parsed = Number(e.newValue);
+        if (Number.isFinite(parsed) && parsed > lastRecordedActivity) {
+          lastRecordedActivity = parsed;
+        }
+      }
+    };
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      'mousedown',
+      'mousemove',
+      'keydown',
+      'touchstart',
+      'pointerdown',
+      'scroll',
+      'click',
+    ];
+
+    activityEvents.forEach(evt =>
+      window.addEventListener(evt, handleUserActivity, { passive: true })
+    );
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('storage', handleStorageSync);
+
+    const checkInterval = setInterval(checkInactivity, 30000);
+
+    return () => {
+      activityEvents.forEach(evt => window.removeEventListener(evt, handleUserActivity));
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('storage', handleStorageSync);
+      clearInterval(checkInterval);
+    };
+  }, [currentUser]);
 
   const addToast = (toast: Omit<ToastMessage, 'id'>) => {
     const id = Date.now().toString() + Math.random().toString(36).substring(2, 6);

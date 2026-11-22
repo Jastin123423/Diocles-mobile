@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   ArrowRight,
   Receipt,
-  CheckCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { ReportService } from '../../services/reportService';
@@ -51,8 +50,8 @@ export const SellerDashboard: React.FC = () => {
         </button>
       </div>
 
-      {/* KPI Cards - 2 cols on mobile, 4 on desktop */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 mb-4 sm:mb-6">
+      {/* KPI Cards - Today's metrics only (no cumulative all-time sales) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-4 mb-4 sm:mb-6">
         {/* Today's Sales */}
         <div className="p-3 sm:p-4 bg-slate-900 border border-slate-800 rounded-2xl">
           <div className="flex items-center justify-between text-slate-400 mb-1 sm:mb-2">
@@ -62,7 +61,7 @@ export const SellerDashboard: React.FC = () => {
           <div className="text-base sm:text-2xl font-bold text-white font-mono truncate">
             {formatCurrency(summary.todayRevenue, settings.currencySymbol)}
           </div>
-          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 sm:mt-1 hidden xs:block">From your sales today</p>
+          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 sm:mt-1">From your sales today</p>
         </div>
 
         {/* Transactions Completed */}
@@ -74,7 +73,7 @@ export const SellerDashboard: React.FC = () => {
           <div className="text-base sm:text-2xl font-bold text-white font-mono">
             {summary.todaySalesCount}
           </div>
-          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 sm:mt-1 hidden xs:block">Completed today</p>
+          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 sm:mt-1">Completed today</p>
         </div>
 
         {/* Units Sold */}
@@ -86,19 +85,7 @@ export const SellerDashboard: React.FC = () => {
           <div className="text-base sm:text-2xl font-bold text-white font-mono">
             {summary.todayItemsCount}
           </div>
-          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 sm:mt-1 hidden xs:block">Items processed</p>
-        </div>
-
-        {/* All-Time Personal Volume */}
-        <div className="p-3 sm:p-4 bg-slate-900 border border-slate-800 rounded-2xl">
-          <div className="flex items-center justify-between text-slate-400 mb-1 sm:mb-2">
-            <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider">All-Time Sales</span>
-            <CheckCircle className="w-4 h-4 text-teal-400" />
-          </div>
-          <div className="text-base sm:text-2xl font-bold text-white font-mono truncate">
-            {formatCurrency(summary.allTimeRevenue, settings.currencySymbol)}
-          </div>
-          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 sm:mt-1 hidden xs:block">{summary.allTimeSalesCount} lifetime sales</p>
+          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5 sm:mt-1">Items processed today</p>
         </div>
       </div>
 

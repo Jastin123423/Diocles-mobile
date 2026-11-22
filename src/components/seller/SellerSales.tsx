@@ -7,13 +7,17 @@ import {
   Pencil,
   X,
   CheckCircle,
+  DollarSign,
+  Smartphone,
+  CreditCard,
+  Landmark,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { SalesService, CartItemInput } from '../../services/salesService';
-import { Sale } from '../../types';
+import { Sale, PaymentMethod } from '../../types';
 import { formatCurrency, formatDateTime } from '../../utils/formatters';
 
-type DatePreset = 'TODAY' | 'WEEK' | 'MONTH' | 'CUSTOM';
+type DatePreset = 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH' | 'CUSTOM';
 
 export const SellerSales: React.FC = () => {
   const { currentUser, showReceipt, dbState, addToast } = useApp();
@@ -26,6 +30,7 @@ export const SellerSales: React.FC = () => {
   // Edit Request Modal
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
   const [editItems, setEditItems] = useState<CartItemInput[]>([]);
+  const [editPaymentMethod, setEditPaymentMethod] = useState<PaymentMethod>('CASH');
   const [editReason, setEditReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -48,6 +53,11 @@ export const SellerSales: React.FC = () => {
 
     if (preset === 'TODAY') {
       return { start: toYMD(today), end: toYMD(today) };
+    }
+    if (preset === 'YESTERDAY') {
+      const yesterday = new Date(today);
+      yesterday.setDate(yesterday.getDate() - 1);
+      return { start: toYMD(yesterday), end: toYMD(yesterday) };
     }
     if (preset === 'WEEK') {
       const start = new Date(today);
@@ -114,6 +124,7 @@ export const SellerSales: React.FC = () => {
         discount: item.discount || 0,
       }))
     );
+    setEditPaymentMethod(sale.paymentMethod || 'CASH');
     setEditReason('');
   };
 
@@ -135,22 +146,27 @@ export const SellerSales: React.FC = () => {
       editingSale.id,
       editItems,
       editReason,
-      currentUser
+      currentUser,
+      editPaymentMethod
     );
 
     setIsSubmitting(false);
 
     if (result.success) {
-      setSubmittedSaleIds(prev => {
-        const newSet = new Set(prev);
-        newSet.add(editingSale.id);
-        return newSet;
-      });
+      if (result.requiresApproval) {
+        setSubmittedSaleIds(prev => {
+          const newSet = new Set(prev);
+          newSet.add(editingSale.id);
+          return newSet;
+        });
+      }
 
       addToast({
         type: 'success',
-        title: 'Request Submitted',
-        description: 'Your edit request has been sent to admin for approval.',
+        title: result.requiresApproval ? 'Request Submitted' : 'Sale Updated',
+        description: result.requiresApproval
+          ? 'Your edit request has been sent to admin for approval.'
+          : `Receipt #${editingSale.receiptNumber} has been updated.`,
       });
       setEditingSale(null);
       setEditItems([]);
@@ -168,6 +184,8 @@ export const SellerSales: React.FC = () => {
     switch (datePreset) {
       case 'TODAY':
         return 'Today';
+      case 'YESTERDAY':
+        return 'Yesterday';
       case 'WEEK':
         return 'Last 7 Days';
       case 'MONTH':
@@ -192,6 +210,12 @@ export const SellerSales: React.FC = () => {
       label: 'Today',
       activeClass: 'bg-blue-600 border-blue-500 text-white shadow-md shadow-blue-500/30',
       idleClass: 'bg-blue-500/10 border-blue-500/30 text-blue-300 hover:bg-blue-500/20',
+    },
+    {
+      id: 'YESTERDAY',
+      label: 'Yesterday',
+      activeClass: 'bg-cyan-600 border-cyan-500 text-white shadow-md shadow-cyan-500/30',
+      idleClass: 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20',
     },
     {
       id: 'WEEK',
@@ -281,7 +305,7 @@ export const SellerSales: React.FC = () => {
             <span className="text-[11px] font-semibold uppercase tracking-wider">Period</span>
           </div>
 
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-5 gap-1.5">
             {presets.map(p => {
               const isActive = datePreset === p.id;
               return (
@@ -289,7 +313,7 @@ export const SellerSales: React.FC = () => {
                   key={p.id}
                   type="button"
                   onClick={() => setDatePreset(p.id)}
-                  className={`py-2 rounded-lg border text-[11px] font-semibold transition active:scale-95 ${
+                  className={`py-2 px-1 rounded-lg border text-[10px] sm:text-[11px] font-semibold truncate transition active:scale-95 ${
                     isActive ? p.activeClass : p.idleClass
                   }`}
                 >
@@ -552,12 +576,52 @@ export const SellerSales: React.FC = () => {
 
             <div className="space-y-3 mb-4">
               <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-slate-300 font-medium text-xs">
+                    Payment Method
+                  </label>
+                  {editPaymentMethod !== editingSale.paymentMethod && (
+                    <span className="text-[10px] font-semibold text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-full">
+                      {editingSale.paymentMethod.replace('_', ' ')} →{' '}
+                      {editPaymentMethod.replace('_', ' ')}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { id: 'CASH' as PaymentMethod, label: 'Cash', icon: DollarSign },
+                    { id: 'MOBILE_MONEY' as PaymentMethod, label: 'Phone / M-Pesa', icon: Smartphone },
+                    { id: 'CARD' as PaymentMethod, label: 'Card', icon: CreditCard },
+                    { id: 'BANK' as PaymentMethod, label: 'Bank', icon: Landmark },
+                  ].map(m => {
+                    const Icon = m.icon;
+                    const active = editPaymentMethod === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setEditPaymentMethod(m.id)}
+                        className={`flex flex-col items-center justify-center py-2 px-1 rounded-lg text-[10px] font-semibold border transition active:scale-95 ${
+                          active
+                            ? 'bg-blue-600 border-blue-500 text-white shadow-sm'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 mb-0.5" />
+                        <span className="truncate max-w-full">{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
                 <label className="block text-slate-300 font-medium mb-1">Edit Reason *</label>
                 <input
                   type="text"
                   value={editReason}
                   onChange={e => setEditReason(e.target.value)}
-                  placeholder="e.g. Wrong quantity entered, customer returned items..."
+                  placeholder="e.g. Paid via Bank/Phone instead of Cash, wrong quantity..."
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 text-white text-xs"
                 />
               </div>

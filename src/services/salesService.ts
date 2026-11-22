@@ -1,7 +1,12 @@
 import { db } from '../db/storage';
 import { Sale, SaleItem, PaymentMethod, User, SaleEditRequest } from '../types';
 import { generateUUID } from '../utils/crypto';
-import { generateReceiptNumber } from '../utils/formatters';
+import {
+  generateReceiptNumber,
+  toLocalYMD,
+  parseLocalStartOfDay,
+  parseLocalEndOfDay,
+} from '../utils/formatters';
 import { NotificationService } from './notificationService';
 
 export interface CartItemInput {
@@ -23,12 +28,55 @@ export class SalesService {
       discount?: number;
       amountReceived: number;
       notes?: string;
+      saleDate?: string; // Optional YYYY-MM-DD (today or past date)
     },
     currentUser: User
   ): { success: boolean; sale?: Sale; error?: string } {
     if (!params.shopId) {
       return { success: false, error: 'Shop identification is required to process sale.' };
     }
+
+    // Resolve sale date/timestamp (supports recording past-date sales)
+    const now = new Date();
+    const todayYMD = toLocalYMD(now);
+    let saleDateObj = now;
+    let isBackdated = false;
+
+    if (params.saleDate && params.saleDate.trim()) {
+      const trimmedDate = params.saleDate.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)) {
+        return { success: false, error: 'Invalid sale date format. Expected YYYY-MM-DD.' };
+      }
+      if (trimmedDate > todayYMD) {
+        return {
+          success: false,
+          error: 'Future sale dates are not allowed. Please select today or a past date.',
+        };
+      }
+      if (trimmedDate < todayYMD) {
+        const [y, m, d] = trimmedDate.split('-').map(Number);
+        const candidate = new Date(
+          y,
+          m - 1,
+          d,
+          now.getHours(),
+          now.getMinutes(),
+          now.getSeconds(),
+          now.getMilliseconds()
+        );
+        if (isNaN(candidate.getTime())) {
+          return { success: false, error: 'Invalid calendar date selected.' };
+        }
+        // Ensure both local date and UTC ISO date prefix match the chosen calendar day
+        if (candidate.toISOString().slice(0, 10) === trimmedDate) {
+          saleDateObj = candidate;
+        } else {
+          saleDateObj = new Date(Date.UTC(y, m - 1, d, 12, 0, 0, 0));
+        }
+        isBackdated = true;
+      }
+    }
+    const saleTimestamp = saleDateObj.toISOString();
 
     const shop = db.getShops().find(s => s.id === params.shopId);
     if (!shop) {
@@ -122,7 +170,7 @@ export class SalesService {
     const grossProfit = Number((finalTotal - totalCostOfGoods).toFixed(2));
 
     const saleId = generateUUID();
-    const receiptNumber = generateReceiptNumber();
+    const receiptNumber = generateReceiptNumber(saleDateObj);
 
     saleItems.forEach(item => {
       item.saleId = saleId;
@@ -146,7 +194,7 @@ export class SalesService {
       change: Number(change.toFixed(2)),
       status: 'COMPLETED',
       notes: params.notes?.trim(),
-      createdAt: new Date().toISOString(),
+      createdAt: saleTimestamp,
       items: saleItems,
     };
 
@@ -177,16 +225,19 @@ export class SalesService {
         changeQty: -item.quantity,
         newQty: prod.currentStock - item.quantity,
         type: 'SALE' as const,
-        reason: `Sale ${receiptNumber} (${currentUser.name}) [${shop.name}]`,
+        reason: `Sale ${receiptNumber} (${currentUser.name}) [${shop.name}]${isBackdated ? ` [Backdated: ${params.saleDate}]` : ''}`,
         referenceId: saleId,
         userId: currentUser.id,
         userName: currentUser.name,
-        createdAt: new Date().toISOString(),
+        createdAt: saleTimestamp,
       };
     });
     db.saveMovements([...newMovements, ...db.getMovements()]);
 
-    db.saveSales([newSale, ...db.getSales()]);
+    const allSales = [newSale, ...db.getSales()].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    db.saveSales(allSales);
 
     db.enqueueSync({
       id: generateUUID(),
@@ -203,7 +254,7 @@ export class SalesService {
       userId: currentUser.id,
       userName: currentUser.name,
       action: 'CREATE_SALE',
-      details: `Completed sale ${receiptNumber} in [${shop.name}] for ${settings.currencySymbol}${finalTotal.toFixed(2)} (${params.paymentMethod})`,
+      details: `Completed sale ${receiptNumber} in [${shop.name}] for ${settings.currencySymbol}${finalTotal.toFixed(2)} (${params.paymentMethod})${isBackdated ? ` [Backdated to ${params.saleDate}]` : ''}`,
       entityType: 'SALE',
       entityId: saleId,
       timestamp: new Date().toISOString(),
@@ -328,7 +379,8 @@ export class SalesService {
     saleId: string,
     newItems: CartItemInput[],
     reason: string,
-    currentUser: User
+    currentUser: User,
+    newPaymentMethod?: PaymentMethod
   ): { success: boolean; error?: string; requiresApproval?: boolean } {
     const sales = db.getSales();
     const sale = sales.find(s => s.id === saleId);
@@ -388,8 +440,9 @@ export class SalesService {
 
     const newTotal = Number((newSubtotal - sale.discount).toFixed(2));
     const newGrossProfit = Number((newTotal - newCostOfGoods).toFixed(2));
+    const resolvedPaymentMethod: PaymentMethod = newPaymentMethod || sale.paymentMethod;
 
-    if (currentUser.role === 'ADMIN') {
+    if (currentUser.role === 'ADMIN' || currentUser.permissions?.canEditSales) {
       return this.applySaleEdit(
         sale,
         {
@@ -400,6 +453,7 @@ export class SalesService {
           grossProfit: newGrossProfit,
           amountReceived: newTotal,
           change: 0,
+          paymentMethod: resolvedPaymentMethod,
         },
         currentUser,
         reason
@@ -419,6 +473,7 @@ export class SalesService {
         costOfGoods: sale.costOfGoods,
         amountReceived: sale.amountReceived,
         change: sale.change,
+        paymentMethod: sale.paymentMethod,
       },
       newValues: {
         items: newSaleItems,
@@ -428,6 +483,7 @@ export class SalesService {
         costOfGoods: Number(newCostOfGoods.toFixed(2)),
         amountReceived: newTotal,
         change: 0,
+        paymentMethod: resolvedPaymentMethod,
       },
       reason,
       status: 'PENDING',
@@ -456,7 +512,7 @@ export class SalesService {
   }
 
   /**
-   * Apply sale edit (used by admin)
+   * Apply sale edit (used by admin or seller with canEditSales)
    */
   private static applySaleEdit(
     sale: Sale,
@@ -468,6 +524,7 @@ export class SalesService {
       grossProfit: number;
       amountReceived: number;
       change: number;
+      paymentMethod?: PaymentMethod;
     },
     currentUser: User,
     reason?: string
@@ -502,7 +559,12 @@ export class SalesService {
 
     const saleIndex = sales.findIndex(s => s.id === sale.id);
     if (saleIndex !== -1) {
-      const editNote = `\n[Edited by ${currentUser.name} at ${new Date().toISOString()}${
+      const nextPaymentMethod = newValues.paymentMethod || sale.paymentMethod;
+      const paymentChanged = nextPaymentMethod !== sale.paymentMethod;
+      const paymentChangeNote = paymentChanged
+        ? ` | Payment: ${sale.paymentMethod} → ${nextPaymentMethod}`
+        : '';
+      const editNote = `\n[Edited by ${currentUser.name} at ${new Date().toISOString()}${paymentChangeNote}${
         reason ? ` - Reason: ${reason}` : ''
       }]`;
       sales[saleIndex] = {
@@ -512,6 +574,7 @@ export class SalesService {
         total: newValues.total,
         costOfGoods: newValues.costOfGoods,
         grossProfit: newValues.grossProfit,
+        paymentMethod: nextPaymentMethod,
         amountReceived: newValues.amountReceived,
         change: newValues.change,
         notes: (sale.notes || '') + editNote,
@@ -533,7 +596,7 @@ export class SalesService {
         userId: currentUser.id,
         userName: currentUser.name,
         action: 'EDIT_SALE',
-        details: `Edited sale ${sale.receiptNumber}${reason ? ` - Reason: ${reason}` : ''}`,
+        details: `Edited sale ${sale.receiptNumber}${paymentChangeNote}${reason ? ` - Reason: ${reason}` : ''}`,
         entityType: 'SALE',
         entityId: sale.id,
         timestamp: new Date().toISOString(),
@@ -686,16 +749,18 @@ export class SalesService {
     }
 
     if (options.startDate) {
-      const start = new Date(options.startDate).getTime();
+      const start = parseLocalStartOfDay(options.startDate);
       sales = sales.filter(s => new Date(s.createdAt).getTime() >= start);
     }
 
     if (options.endDate) {
-      const end = new Date(options.endDate).getTime() + 86400000;
+      const end = parseLocalEndOfDay(options.endDate);
       sales = sales.filter(s => new Date(s.createdAt).getTime() <= end);
     }
 
-    return sales;
+    return [...sales].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
   }
 
   public static getSaleByReceipt(receiptNumber: string, currentUser: User): Sale | undefined {

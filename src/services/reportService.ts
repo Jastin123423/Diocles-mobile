@@ -1,5 +1,6 @@
 import { db } from '../db/storage';
 import { User, Sale } from '../types';
+import { toLocalYMD, parseLocalStartOfDay, parseLocalEndOfDay } from '../utils/formatters';
 
 export class ReportService {
   public static getSellerDashboardSummary(sellerId: string, shopId?: string) {
@@ -9,8 +10,8 @@ export class ReportService {
       sales = sales.filter(s => s.shopId === shopId);
     }
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const todaySales = sales.filter(s => s.createdAt && s.createdAt.slice(0, 10) === todayStr);
+    const todayStr = toLocalYMD(new Date());
+    const todaySales = sales.filter(s => s.createdAt && toLocalYMD(new Date(s.createdAt)) === todayStr);
 
     const todayRevenue = todaySales.reduce((sum, s) => sum + (s.total || 0), 0);
     const todaySalesCount = todaySales.length;
@@ -86,13 +87,13 @@ export class ReportService {
 
     // Filter by date range if specified
     if (dateRange.from) {
-      const fromTime = new Date(dateRange.from).getTime();
+      const fromTime = parseLocalStartOfDay(dateRange.from);
       filteredSales = filteredSales.filter(s => new Date(s.createdAt).getTime() >= fromTime);
       filteredExpenses = filteredExpenses.filter(e => new Date(e.date).getTime() >= fromTime);
     }
 
     if (dateRange.to) {
-      const toTime = new Date(dateRange.to).getTime() + 86400000;
+      const toTime = parseLocalEndOfDay(dateRange.to);
       filteredSales = filteredSales.filter(s => new Date(s.createdAt).getTime() <= toTime);
       filteredExpenses = filteredExpenses.filter(e => new Date(e.date).getTime() <= toTime);
     }
@@ -244,8 +245,8 @@ export class ReportService {
     > = {};
     filteredSales.forEach(sale => {
       const day = sale.createdAt
-        ? sale.createdAt.slice(0, 10)
-        : new Date().toISOString().slice(0, 10);
+        ? toLocalYMD(new Date(sale.createdAt))
+        : toLocalYMD(new Date());
       if (!dailyMap[day]) {
         dailyMap[day] = { date: day, sales: 0, profit: 0, expenses: 0 };
       }

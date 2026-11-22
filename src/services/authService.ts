@@ -6,8 +6,42 @@ import { CloudflareApi } from './cloudflareApi';
 
 const AUTH_STORAGE_KEY = 'omnibiz_active_session_v1';
 const REMEMBER_KEY = 'omnibiz_remember_me';
+const LAST_ACTIVITY_KEY = 'omnibiz_last_activity_at';
+export const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour
 
 export class AuthService {
+  public static touchActivity(timestamp: number = Date.now()): void {
+    try {
+      localStorage.setItem(LAST_ACTIVITY_KEY, String(timestamp));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  public static getLastActivity(): number {
+    try {
+      const raw = localStorage.getItem(LAST_ACTIVITY_KEY);
+      if (!raw) return 0;
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) ? parsed : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  public static clearLastActivity(): void {
+    try {
+      localStorage.removeItem(LAST_ACTIVITY_KEY);
+    } catch {
+      // Ignore
+    }
+  }
+
+  public static isSessionExpired(timeoutMs: number = INACTIVITY_TIMEOUT_MS): boolean {
+    const last = AuthService.getLastActivity();
+    if (!last) return false;
+    return Date.now() - last >= timeoutMs;
+  }
   /**
    * Helper to parse permissions from various sources (string or object)
    */
@@ -66,6 +100,7 @@ export class AuthService {
             }
 
             AuthService.setActiveUser(cloudUser);
+            AuthService.touchActivity();
 
             db.addAuditLog({
               id: generateUUID(),
@@ -133,6 +168,7 @@ export class AuthService {
 
     // Persist session locally
     AuthService.setActiveUser(user);
+    AuthService.touchActivity();
 
     // Audit log
     db.addAuditLog({
@@ -230,7 +266,7 @@ export class AuthService {
     }
   }
 
-  public static logout(): void {
+  public static logout(options?: { clearRemember?: boolean; reason?: string }): void {
     const user = AuthService.getActiveUser();
     if (user) {
       db.addAuditLog({
@@ -238,7 +274,9 @@ export class AuthService {
         userId: user.id,
         userName: user.name,
         action: 'USER_LOGOUT',
-        details: `User logged out (${user.username})`,
+        details: options?.reason
+          ? `User logged out (${user.username}) - ${options.reason}`
+          : `User logged out (${user.username})`,
         entityType: 'AUTH',
         entityId: user.id,
         timestamp: new Date().toISOString(),
@@ -251,7 +289,10 @@ export class AuthService {
       CloudflareApi.clearToken();
     }
     AuthService.setActiveUser(null);
-    // Keep remember me for next auto-login
+    AuthService.clearLastActivity();
+    if (options?.clearRemember) {
+      AuthService.clearRememberMe();
+    }
   }
 
   public static async adminResetPassword(

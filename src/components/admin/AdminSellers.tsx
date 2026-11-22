@@ -35,8 +35,9 @@ import { formatCurrency } from '../../utils/formatters';
 type PermissionKey = keyof SellerPermissions;
 
 const PERMISSION_DEFS: { key: PermissionKey; label: string; hint: string; color: string }[] = [
-  { key: 'canEditProducts',    label: 'Edit Products',    hint: 'Modify existing product details', color: 'blue' },
-  { key: 'canDeleteProducts',  label: 'Delete Products',  hint: 'Remove products from catalog',    color: 'rose' },
+  { key: 'canEditProducts',    label: 'Edit Products',              hint: 'Modify existing product details',             color: 'blue' },
+  { key: 'canEditPrices',      label: 'Edit Buying & Selling Prices', hint: 'Change product buying and selling prices', color: 'amber' },
+  { key: 'canDeleteProducts',  label: 'Delete Products',            hint: 'Remove products from catalog',                color: 'rose' },
   { key: 'canManageInventory', label: 'Manage Inventory', hint: 'Adjust stock levels',             color: 'amber' },
   { key: 'canEditSales',       label: 'Edit Sales',       hint: 'Modify sales without approval',   color: 'emerald' },
   { key: 'canDeleteSales',     label: 'Void Sales',       hint: 'Cancel / void transactions',      color: 'purple' },

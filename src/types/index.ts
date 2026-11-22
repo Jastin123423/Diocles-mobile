@@ -7,6 +7,7 @@ export type UserStatus = 'ACTIVE' | 'INACTIVE';
 // ==========================================
 export interface SellerPermissions {
   canEditProducts?: boolean;      // Edit existing products
+  canEditPrices?: boolean;        // Change product buying & selling prices
   canDeleteProducts?: boolean;    // Delete products
   canViewExpenses?: boolean;      // View expenses
   canRecordExpenses?: boolean;    // Record expenses
@@ -170,6 +171,7 @@ export interface SaleEditRequest {
     costOfGoods: number;
     amountReceived: number;
     change: number;
+    paymentMethod?: PaymentMethod;
   };
   newValues: {
     items: SaleItem[];
@@ -179,6 +181,7 @@ export interface SaleEditRequest {
     costOfGoods: number;
     amountReceived: number;
     change: number;
+    paymentMethod?: PaymentMethod;
   };
   reason: string;
   status: SaleEditRequestStatus;

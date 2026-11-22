@@ -367,6 +367,97 @@ export class ProductService {
   }
 
   /**
+   * Update only buying (purchasePrice) and selling (sellingPrice) prices.
+   * Allowed for Admin, or Sellers granted canEditPrices or canEditProducts permission.
+   */
+  public static updateProductPrices(
+    id: string,
+    prices: { purchasePrice: number; sellingPrice: number },
+    currentUser: User
+  ): { success: boolean; product?: Product; error?: string } {
+    const allowed =
+      currentUser.role === 'ADMIN' ||
+      !!currentUser.permissions?.canEditPrices ||
+      !!currentUser.permissions?.canEditProducts;
+
+    if (!allowed) {
+      return {
+        success: false,
+        error: 'Permission Denied: You do not have permission to edit buying and selling prices.',
+      };
+    }
+
+    if (
+      !Number.isFinite(prices.purchasePrice) ||
+      prices.purchasePrice < 0 ||
+      !Number.isFinite(prices.sellingPrice) ||
+      prices.sellingPrice < 0
+    ) {
+      return {
+        success: false,
+        error: 'Buying and selling prices must be valid non-negative numbers.',
+      };
+    }
+
+    const products = db.getProducts();
+    const index = products.findIndex(p => p.id === id);
+    if (index === -1) {
+      return { success: false, error: 'Product not found.' };
+    }
+
+    const current = products[index];
+
+    if (currentUser.role === 'SELLER') {
+      const assigned = currentUser.assignedShopIds || [];
+      if (assigned.length > 0 && !assigned.includes(current.shopId)) {
+        return {
+          success: false,
+          error: 'Permission Denied: You are not assigned to this product’s shop.',
+        };
+      }
+    }
+
+    const nextPurchasePrice = Number(prices.purchasePrice);
+    const nextSellingPrice = Number(prices.sellingPrice);
+
+    const updatedProduct: Product = {
+      ...current,
+      purchasePrice: nextPurchasePrice,
+      sellingPrice: nextSellingPrice,
+      ...(current.proposedSellingPrice !== undefined
+        ? { proposedSellingPrice: nextSellingPrice }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    };
+
+    products[index] = updatedProduct;
+    db.saveProducts(products);
+
+    db.enqueueSync({
+      id: generateUUID(),
+      operation: 'UPDATE_PRODUCT',
+      entityType: 'PRODUCT',
+      entityId: id,
+      payload: updatedProduct,
+      status: 'PENDING',
+      createdAt: new Date().toISOString(),
+    });
+
+    db.addAuditLog({
+      id: generateUUID(),
+      userId: currentUser.id,
+      userName: currentUser.name,
+      action: 'UPDATE_PRODUCT_PRICE',
+      details: `Updated prices for '${updatedProduct.name}': Buying ${current.purchasePrice} → ${nextPurchasePrice}, Selling ${current.sellingPrice} → ${nextSellingPrice}`,
+      entityType: 'PRODUCT',
+      entityId: id,
+      timestamp: new Date().toISOString(),
+    });
+
+    return { success: true, product: updatedProduct };
+  }
+
+  /**
    * Toggle Product Active/Inactive status.
    * Admin or Seller with canEditProducts permission.
    */

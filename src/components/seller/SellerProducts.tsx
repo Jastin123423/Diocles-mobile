@@ -9,6 +9,9 @@ import {
   Filter,
   ChevronDown,
   Loader2,
+  Pencil,
+  DollarSign,
+  AlertTriangle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { ProductService } from '../../services/productService';
@@ -49,6 +52,18 @@ export const SellerProducts: React.FC = () => {
   // Image Viewer
   const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
   const [isViewerOpen, setIsViewerOpen] = useState(false);
+
+  // Price Edit Modal (for sellers with canEditPrices / canEditProducts permission)
+  const [editingPriceProduct, setEditingPriceProduct] = useState<Product | null>(null);
+  const [editBuyingPrice, setEditBuyingPrice] = useState('');
+  const [editSellingPrice, setEditSellingPrice] = useState('');
+  const [priceFormError, setPriceFormError] = useState('');
+  const [isUpdatingPrices, setIsUpdatingPrices] = useState(false);
+
+  const canEditPrices =
+    currentUser?.role === 'ADMIN' ||
+    !!currentUser?.permissions?.canEditPrices ||
+    !!currentUser?.permissions?.canEditProducts;
 
   const settings = dbState.settings;
   const categories = dbState.categories;
@@ -160,6 +175,53 @@ export const SellerProducts: React.FC = () => {
       setFormError(error.message || 'An error occurred while saving product.');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const openEditPriceModal = (product: Product) => {
+    setEditingPriceProduct(product);
+    setEditBuyingPrice(formatPriceInput(String(product.purchasePrice ?? 0)));
+    setEditSellingPrice(formatPriceInput(String(product.sellingPrice ?? 0)));
+    setPriceFormError('');
+  };
+
+  const handleSavePrices = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPriceProduct || !currentUser) return;
+
+    setPriceFormError('');
+    const nextBuying = parsePriceInput(editBuyingPrice);
+    const nextSelling = parsePriceInput(editSellingPrice);
+
+    if (isNaN(nextBuying) || nextBuying < 0) {
+      setPriceFormError('Please enter a valid buying price (0 or greater).');
+      return;
+    }
+    if (isNaN(nextSelling) || nextSelling < 0) {
+      setPriceFormError('Please enter a valid selling price (0 or greater).');
+      return;
+    }
+
+    setIsUpdatingPrices(true);
+    const res = ProductService.updateProductPrices(
+      editingPriceProduct.id,
+      {
+        purchasePrice: nextBuying,
+        sellingPrice: nextSelling,
+      },
+      currentUser
+    );
+    setIsUpdatingPrices(false);
+
+    if (res.success) {
+      addToast({
+        type: 'success',
+        title: 'Prices Updated',
+        description: `Updated buying & selling prices for '${editingPriceProduct.name}'.`,
+      });
+      setEditingPriceProduct(null);
+    } else {
+      setPriceFormError(res.error || 'Could not update product prices.');
     }
   };
 
@@ -287,16 +349,34 @@ export const SellerProducts: React.FC = () => {
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-emerald-400 text-sm">
-                          {formatCurrency(product.sellingPrice, settings.currencySymbol)}
-                        </span>
-                        <button
-                          onClick={() => setShowEditDeniedModal(true)}
-                          title="Editing products requires Admin permissions"
-                          className="p-1.5 rounded bg-slate-800 text-slate-400 hover:text-amber-300 border border-slate-700 active:bg-slate-700"
-                        >
-                          <Lock className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="text-right">
+                          {canEditPrices && (
+                            <div className="text-[10px] font-mono text-slate-400">
+                              Buy: {formatCurrency(product.purchasePrice, settings.currencySymbol)}
+                            </div>
+                          )}
+                          <span className="font-mono font-bold text-emerald-400 text-sm">
+                            {formatCurrency(product.sellingPrice, settings.currencySymbol)}
+                          </span>
+                        </div>
+                        {canEditPrices ? (
+                          <button
+                            onClick={() => openEditPriceModal(product)}
+                            title="Edit buying & selling price"
+                            className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-semibold active:scale-95 transition"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Prices</span>
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => setShowEditDeniedModal(true)}
+                            title="Editing products requires Admin permissions"
+                            className="p-1.5 rounded bg-slate-800 text-slate-400 hover:text-amber-300 border border-slate-700 active:bg-slate-700"
+                          >
+                            <Lock className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -314,8 +394,13 @@ export const SellerProducts: React.FC = () => {
                     <th className="py-3 px-4 font-semibold">Category</th>
                     <th className="py-3 px-4 font-semibold">Stock Level</th>
                     <th className="py-3 px-4 font-semibold">Unit</th>
+                    {canEditPrices && (
+                      <th className="py-3 px-4 text-right font-semibold">Buying Price</th>
+                    )}
                     <th className="py-3 px-4 text-right font-semibold">Selling Price</th>
-                    <th className="py-3 px-4 text-center font-semibold">Permissions</th>
+                    <th className="py-3 px-4 text-center font-semibold">
+                      {canEditPrices ? 'Actions' : 'Permissions'}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
@@ -361,18 +446,34 @@ export const SellerProducts: React.FC = () => {
                           </span>
                         </td>
                         <td className="py-3 px-4 text-slate-400">{product.unit}</td>
+                        {canEditPrices && (
+                          <td className="py-3 px-4 text-right font-mono text-slate-300 text-xs">
+                            {formatCurrency(product.purchasePrice, settings.currencySymbol)}
+                          </td>
+                        )}
                         <td className="py-3 px-4 text-right font-mono font-bold text-emerald-400 text-sm">
                           {formatCurrency(product.sellingPrice, settings.currencySymbol)}
                         </td>
                         <td className="py-3 px-4 text-center">
-                          <button
-                            onClick={() => setShowEditDeniedModal(true)}
-                            title="Editing products requires Admin permissions"
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800/80 hover:bg-slate-800 text-[11px] text-slate-400 hover:text-amber-300 border border-slate-700 transition"
-                          >
-                            <Lock className="w-3 h-3 text-slate-500" />
-                            <span>Admin Edit</span>
-                          </button>
+                          {canEditPrices ? (
+                            <button
+                              onClick={() => openEditPriceModal(product)}
+                              title="Edit buying & selling prices"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-600 text-[11px] font-semibold text-amber-300 hover:text-white border border-amber-500/35 transition"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit Prices</span>
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => setShowEditDeniedModal(true)}
+                              title="Editing products requires Admin permissions"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800/80 hover:bg-slate-800 text-[11px] text-slate-400 hover:text-amber-300 border border-slate-700 transition"
+                            >
+                              <Lock className="w-3 h-3 text-slate-500" />
+                              <span>Admin Edit</span>
+                            </button>
+                          )}
                         </td>
                       </tr>
                     );
@@ -618,6 +719,123 @@ export const SellerProducts: React.FC = () => {
         </div>
       )}
 
+      {/* Modal: Edit Buying & Selling Prices (for permitted sellers) */}
+      {editingPriceProduct && canEditPrices && (() => {
+        const buyVal = parsePriceInput(editBuyingPrice);
+        const sellVal = parsePriceInput(editSellingPrice);
+        const marginAmount =
+          !isNaN(buyVal) && !isNaN(sellVal) ? sellVal - buyVal : 0;
+        const isBelowCost = !isNaN(buyVal) && !isNaN(sellVal) && buyVal > 0 && sellVal < buyVal;
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm sm:p-4 overflow-y-auto">
+            <div className="bg-slate-900 border border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-md w-full p-5 shadow-2xl my-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+                <div className="flex items-center gap-2 min-w-0">
+                  <DollarSign className="w-5 h-5 text-amber-400 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="text-sm sm:text-base font-bold text-white truncate">
+                      Edit Buying & Selling Price
+                    </h3>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {editingPriceProduct.name} • {editingPriceProduct.sku}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setEditingPriceProduct(null)}
+                  className="text-slate-400 hover:text-white p-1 rounded-lg shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {priceFormError && (
+                <div className="mb-3 p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{priceFormError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSavePrices} className="space-y-3.5 text-xs">
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">
+                    Buying Price (Purchase / Cost Price) *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={editBuyingPrice}
+                    onChange={e => setEditBuyingPrice(formatPriceInput(e.target.value))}
+                    placeholder="0"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-white font-mono text-sm focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+                  <span className="text-[10px] text-slate-500 mt-1 block">
+                    Current buying price: {formatCurrency(editingPriceProduct.purchasePrice, settings.currencySymbol)}
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-slate-300 font-semibold mb-1">
+                    Selling Price *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={editSellingPrice}
+                    onChange={e => setEditSellingPrice(formatPriceInput(e.target.value))}
+                    placeholder="0"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-white font-mono text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                  <span className="text-[10px] text-slate-500 mt-1 block">
+                    Current selling price: {formatCurrency(editingPriceProduct.sellingPrice, settings.currencySymbol)}
+                  </span>
+                </div>
+
+                <div
+                  className={`p-2.5 rounded-xl border flex items-center justify-between text-xs ${
+                    isBelowCost
+                      ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-300'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 font-medium">
+                    {isBelowCost && <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />}
+                    <span>{isBelowCost ? 'Warning: Selling below buying price' : 'Estimated Profit / Unit'}</span>
+                  </span>
+                  <span
+                    className={`font-mono font-bold ${
+                      marginAmount < 0 ? 'text-rose-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {formatCurrency(marginAmount, settings.currencySymbol)}
+                  </span>
+                </div>
+
+                <div className="pt-3 border-t border-slate-800 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingPriceProduct(null)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isUpdatingPrices}
+                    className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold shadow transition active:scale-95 disabled:opacity-50"
+                  >
+                    {isUpdatingPrices ? 'Saving...' : 'Save Prices'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Modal: Admin Privilege Guard */}
       {showEditDeniedModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
@@ -625,11 +843,11 @@ export const SellerProducts: React.FC = () => {
             <div className="w-12 h-12 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center mx-auto mb-3 border border-amber-500/30">
               <Lock className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-bold text-white mb-1">Admin Privilege Required</h3>
+            <h3 className="text-base font-bold text-white mb-1">Admin Permission Required</h3>
             <p className="text-xs text-slate-400 leading-relaxed mb-5">
-              Sellers can add new products and process sales, but only{' '}
-              <strong>Administrators</strong> can modify prices, cost records, and existing
-              product parameters to ensure financial audit integrity.
+              Ask your <strong>Administrator</strong> to enable the{' '}
+              <strong>Edit Buying &amp; Selling Prices</strong> permission on your seller account if
+              you need to update product prices.
             </p>
             <button
               onClick={() => setShowEditDeniedModal(false)}
