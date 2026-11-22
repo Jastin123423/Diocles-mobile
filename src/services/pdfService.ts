@@ -6,6 +6,7 @@ import {
   DebtType,
   InventoryMovement,
   Product,
+  Purchase,
   Sale,
   Shop,
 } from '../types';
@@ -1179,4 +1180,159 @@ export async function downloadDebtsPdf(params: {
   );
 
   return saveAndOpenPdf(doc, `Debt_Report_${selectedMeta.fileSlug}_${toEATYMD()}.pdf`);
+}
+
+// ============================================================================
+// 8. SUPPLIER PURCHASES REPORT PDF
+// ============================================================================
+export async function downloadPurchasesPdf(params: {
+  purchases: Purchase[];
+  shopName: string;
+  periodLabel: string;
+  startDate?: string;
+  endDate?: string;
+  settings: BusinessSettings;
+}): Promise<SaveDocumentResult> {
+  const { purchases, shopName, periodLabel, startDate, endDate, settings } = params;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const sym = settings.currencySymbol || 'TSh';
+
+  const totalSpend = purchases.reduce((sum, p) => sum + (p.totalAmount || 0), 0);
+  const totalUnits = purchases.reduce(
+    (sum, p) =>
+      sum + (p.items || []).reduce((itemSum, item) => itemSum + (item.quantity || 0), 0),
+    0
+  );
+  const paidSpend = purchases
+    .filter(p => p.paymentStatus === 'PAID')
+    .reduce((sum, p) => sum + (p.totalAmount || 0), 0);
+  const unpaidSpend = Math.max(0, totalSpend - paidSpend);
+
+  const rangeText =
+    startDate && endDate
+      ? startDate === endDate
+        ? `Date: ${startDate} (${periodLabel})`
+        : `Period: ${startDate} to ${endDate} (${periodLabel})`
+      : `Period: ${periodLabel}`;
+
+  let y = drawDocumentHeader(
+    doc,
+    settings.businessName || 'Diocres POS',
+    'Supplier Purchases Report',
+    [
+      `Shop: ${shopName}`,
+      rangeText,
+      `Generated: ${formatDateTime(new Date().toISOString())} EAT`,
+    ],
+    [37, 99, 235]
+  );
+
+  y = drawKpiRow(doc, y, [
+    {
+      label: 'Purchase Orders',
+      value: String(purchases.length),
+      bgRgb: [241, 245, 249],
+      borderRgb: [203, 213, 225],
+      valueRgb: [15, 23, 42],
+    },
+    {
+      label: 'Total Units Received',
+      value: String(totalUnits),
+      bgRgb: [243, 232, 255],
+      borderRgb: [216, 180, 254],
+      valueRgb: [126, 34, 206],
+    },
+    {
+      label: 'Total Spend',
+      value: formatCurrency(totalSpend, sym),
+      bgRgb: [239, 246, 255],
+      borderRgb: [147, 197, 253],
+      valueRgb: [30, 64, 175],
+    },
+    {
+      label: 'Unpaid / Partial',
+      value: formatCurrency(unpaidSpend, sym),
+      bgRgb: [254, 243, 199],
+      borderRgb: [252, 211, 77],
+      valueRgb: [180, 83, 9],
+    },
+  ]);
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: 14, right: 14, bottom: 18 },
+    head: [[
+      '#',
+      'Date & Time',
+      'PO #',
+      'Shop',
+      'Supplier',
+      'Invoice #',
+      'Items Received',
+      'Payment',
+      'Total',
+    ]],
+    body:
+      purchases.length > 0
+        ? purchases.map((p, idx) => [
+            String(idx + 1),
+            formatDateTime(p.createdAt),
+            p.purchaseNumber || '-',
+            p.shopName || 'N/A',
+            p.supplierName || 'Walk-in Supplier',
+            p.invoiceNumber || '-',
+            (p.items || [])
+              .map(
+                i =>
+                  `${i.quantity}x ${i.productName} (@ ${formatCurrency(i.unitCost, sym)})`
+              )
+              .join(', '),
+            p.paymentStatus,
+            formatCurrency(p.totalAmount, sym),
+          ])
+        : [['-', 'No purchases found for the selected period.', '', '', '', '', '', '', '']],
+    styles: {
+      fontSize: 8,
+      cellPadding: 2.3,
+      textColor: [15, 23, 42],
+    },
+    headStyles: {
+      fillColor: [30, 41, 59],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+    },
+    columnStyles: {
+      0: { cellWidth: 10, halign: 'center' },
+      1: { cellWidth: 30 },
+      2: { cellWidth: 26, fontStyle: 'bold' },
+      3: { cellWidth: 24 },
+      4: { cellWidth: 28, fontStyle: 'bold' },
+      5: { cellWidth: 22 },
+      6: { cellWidth: 'auto' },
+      7: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
+      8: { cellWidth: 28, halign: 'right', fontStyle: 'bold' },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    didParseCell: data => {
+      if (data.section === 'body' && data.column.index === 7) {
+        const val = String(data.cell.raw || '');
+        if (val === 'PAID') {
+          data.cell.styles.textColor = [22, 163, 74];
+        } else if (val === 'PARTIAL') {
+          data.cell.styles.textColor = [217, 119, 6];
+        } else if (val === 'UNPAID') {
+          data.cell.styles.textColor = [220, 38, 38];
+        }
+      }
+    },
+  });
+
+  addPageFooters(
+    doc,
+    `${settings.businessName || 'Diocres POS'} - Purchases Report | ${settings.phone || ''}`
+  );
+
+  const safePeriod = periodLabel.toLowerCase().replace(/\s+/g, '_');
+  const safeShop = shopName.toLowerCase().replace(/\s+/g, '_');
+  return saveAndOpenPdf(doc, `Purchases_${safeShop}_${safePeriod}_${toEATYMD()}.pdf`);
 }

@@ -10,13 +10,23 @@ import {
   Check,
   ChevronDown,
   Loader2,
+  Calendar,
+  FileDown,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { PurchaseService } from '../../services/purchaseService';
-import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import { downloadPurchasesPdf } from '../../services/pdfService';
+import {
+  formatCurrency,
+  formatDateTime,
+  toEATYMD,
+  getEATDateOffsetYMD,
+  getEATMonthStartYMD,
+} from '../../utils/formatters';
 import type { Purchase } from '../../types';
 
 const PAGE_SIZE = 15;
+type DatePreset = 'TODAY' | 'WEEK' | 'MONTH' | 'CUSTOM';
 
 interface PurchaseItemInput {
   productId: string;
@@ -181,10 +191,30 @@ export const AdminPurchases: React.FC = () => {
   const [isEditMode, setIsEditMode] = useState(false);
   const [editingPurchase, setEditingPurchase] = useState<Purchase | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [datePreset, setDatePreset] = useState<DatePreset>('TODAY');
+  const [startDate, setStartDate] = useState(() => toEATYMD());
+  const [endDate, setEndDate] = useState(() => toEATYMD());
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   // Pagination
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+
+  // Apply preset → compute EAT start/end range automatically
+  useEffect(() => {
+    if (datePreset === 'CUSTOM') return;
+    const todayStr = toEATYMD();
+    if (datePreset === 'TODAY') {
+      setStartDate(todayStr);
+      setEndDate(todayStr);
+    } else if (datePreset === 'WEEK') {
+      setStartDate(getEATDateOffsetYMD(-6));
+      setEndDate(todayStr);
+    } else if (datePreset === 'MONTH') {
+      setStartDate(getEATMonthStartYMD());
+      setEndDate(todayStr);
+    }
+  }, [datePreset]);
 
   // Form state
   const [purchaseShopId, setPurchaseShopId] = useState('');
@@ -211,7 +241,7 @@ export const AdminPurchases: React.FC = () => {
     p => !purchaseShopId || purchaseShopId === 'ALL' || p.shopId === purchaseShopId
   );
 
-  // ✅ Filter (search) → sort newest first → memo
+  // ✅ Filter (period + search) → sort newest first → memo
   const purchases = useMemo(() => {
     const filtered = PurchaseService.getPurchases(
       {
@@ -220,6 +250,8 @@ export const AdminPurchases: React.FC = () => {
           : selectedShopId === 'ALL'
           ? undefined
           : selectedShopId,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
       },
       currentUser
     ).filter(purchase => {
@@ -249,12 +281,75 @@ export const AdminPurchases: React.FC = () => {
       const db = new Date(b.createdAt).getTime();
       return db - da;
     });
-  }, [dbState.purchases, searchQuery, selectedShopId, currentShop, currentUser, isSeller]);
+  }, [
+    dbState.purchases,
+    searchQuery,
+    selectedShopId,
+    currentShop,
+    currentUser,
+    isSeller,
+    startDate,
+    endDate,
+  ]);
 
-  // Reset pagination on search or shop change
+  const totalSpend = useMemo(
+    () => purchases.reduce((sum, p) => sum + (p.totalAmount || 0), 0),
+    [purchases]
+  );
+
+  const selectedShopName = useMemo(() => {
+    if (isSeller) {
+      return currentShop?.name || 'Assigned Shop';
+    }
+    if (selectedShopId === 'ALL') return 'All Shops';
+    return dbState.shops.find(s => s.id === selectedShopId)?.name || 'Selected Shop';
+  }, [isSeller, currentShop, selectedShopId, dbState.shops]);
+
+  const periodLabel = useMemo(() => {
+    switch (datePreset) {
+      case 'TODAY':
+        return 'Today';
+      case 'WEEK':
+        return 'Last 7 Days';
+      case 'MONTH':
+        return 'This Month';
+      case 'CUSTOM':
+        return 'Custom Range';
+      default:
+        return 'Today';
+    }
+  }, [datePreset]);
+
+  const handleDownloadPdf = async () => {
+    setIsGeneratingPdf(true);
+    try {
+      const result = await downloadPurchasesPdf({
+        purchases,
+        shopName: selectedShopName,
+        periodLabel,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        settings,
+      });
+
+      addToast({
+        type: result.success ? 'success' : 'error',
+        title: result.success ? 'Purchases PDF Downloaded' : 'PDF Download Failed',
+        description: result.success
+          ? result.openError
+            ? `Saved to ${result.path}. (${result.openError})`
+            : `Saved to ${result.path} and opened.`
+          : result.error || 'Could not generate purchases PDF.',
+      });
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
+  // Reset pagination on search, shop, or date filter change
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [searchQuery, selectedShopId]);
+  }, [searchQuery, selectedShopId, datePreset, startDate, endDate]);
 
   // Visible slice
   const visiblePurchases = purchases.slice(0, visibleCount);
@@ -484,20 +579,143 @@ export const AdminPurchases: React.FC = () => {
           </p>
         </div>
 
-        {canRecordPurchase && (
+        {/* Summary KPI Cards */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl">
+            <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">
+              Orders ({periodLabel})
+            </span>
+            <span className="text-sm font-bold text-white font-mono">
+              {purchases.length}
+            </span>
+          </div>
+          <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl">
+            <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">
+              Total Spend
+            </span>
+            <span className="text-sm font-bold text-blue-400 font-mono">
+              {formatCurrency(totalSpend, settings.currencySymbol)}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
           <button
-            id="new-purchase-btn"
-            onClick={openNewPurchaseModal}
-            className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-xs shadow-lg transition"
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={isGeneratingPdf}
+            className="flex-1 flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-100 border border-slate-700 font-semibold text-xs shadow transition disabled:opacity-50"
           >
-            <Plus className="w-4 h-4" />
-            <span>Record Purchase</span>
+            {isGeneratingPdf ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <FileDown className="w-4 h-4 text-blue-400" />
+            )}
+            <span>{isGeneratingPdf ? 'Saving PDF...' : 'Download PDF'}</span>
           </button>
-        )}
+
+          {canRecordPurchase && (
+            <button
+              id="new-purchase-btn"
+              onClick={openNewPurchaseModal}
+              className="flex-1 flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-xs shadow-lg transition"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Record Purchase</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Toolbar */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 mb-4 space-y-2.5 text-xs">
+      {/* Toolbar: Period Filter + Search */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 mb-4 space-y-3 text-xs">
+        {/* Period Filter Buttons */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-1.5 text-slate-400">
+            <Calendar className="w-3.5 h-3.5 shrink-0" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider">
+              Filter Period
+            </span>
+          </div>
+
+          <div className="grid grid-cols-4 gap-1.5">
+            {(
+              [
+                {
+                  id: 'TODAY',
+                  label: 'Day',
+                  activeClass:
+                    'bg-blue-600 border-blue-500 text-white shadow-md shadow-blue-500/30',
+                  idleClass:
+                    'bg-blue-500/10 border-blue-500/30 text-blue-300 hover:bg-blue-500/20',
+                },
+                {
+                  id: 'WEEK',
+                  label: 'Week',
+                  activeClass:
+                    'bg-emerald-600 border-emerald-500 text-white shadow-md shadow-emerald-500/30',
+                  idleClass:
+                    'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20',
+                },
+                {
+                  id: 'MONTH',
+                  label: 'Month',
+                  activeClass:
+                    'bg-violet-600 border-violet-500 text-white shadow-md shadow-violet-500/30',
+                  idleClass:
+                    'bg-violet-500/10 border-violet-500/30 text-violet-300 hover:bg-violet-500/20',
+                },
+                {
+                  id: 'CUSTOM',
+                  label: 'Custom',
+                  activeClass:
+                    'bg-amber-500 border-amber-400 text-white shadow-md shadow-amber-500/30',
+                  idleClass:
+                    'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20',
+                },
+              ] as const
+            ).map(preset => {
+              const isActive = datePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setDatePreset(preset.id)}
+                  className={`py-2 rounded-lg border text-[11px] font-semibold transition active:scale-95 ${
+                    isActive ? preset.activeClass : preset.idleClass
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {datePreset === 'CUSTOM' && (
+            <div className="grid grid-cols-2 gap-2 pt-1 animate-in fade-in duration-150">
+              <div>
+                <label className="text-[10px] text-slate-500 block mb-1">From</label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={e => setStartDate(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-slate-500 block mb-1">To</label>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={e => setEndDate(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Search */}
         <div className="relative w-full">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
@@ -505,12 +723,27 @@ export const AdminPurchases: React.FC = () => {
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             placeholder="Search supplier, product, invoice #..."
-            className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-8 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-2.5 text-slate-500 hover:text-slate-300"
+              aria-label="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
-        <div className="text-slate-400 font-medium text-right">
-          Total: <span className="text-white font-bold">{purchases.length}</span>
+        <div className="flex items-center justify-between text-slate-400 font-medium">
+          <span className="text-[11px] font-mono text-slate-500">
+            {startDate === endDate ? startDate : `${startDate || 'Start'} → ${endDate || 'Now'}`}
+          </span>
+          <span>
+            Total: <span className="text-white font-bold">{purchases.length}</span>
+          </span>
         </div>
       </div>
 
@@ -519,7 +752,10 @@ export const AdminPurchases: React.FC = () => {
         {purchases.length === 0 ? (
           <div className="py-12 text-center text-slate-500">
             <Truck className="w-8 h-8 mx-auto mb-2 opacity-40" />
-            <p className="text-xs">No supplier purchases recorded yet.</p>
+            <p className="text-xs">No supplier purchases found for {periodLabel.toLowerCase()}.</p>
+            <p className="text-[11px] text-slate-600 mt-1">
+              Try switching to Week, Month, or Custom date range.
+            </p>
           </div>
         ) : (
           <>

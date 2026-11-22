@@ -425,12 +425,19 @@ export class PurchaseService {
       purchases = purchases.filter(p => p.paymentStatus === options.paymentStatus);
     }
 
+    const getPurchaseYMD = (p: Purchase): string => {
+      if (p.date && /^\d{4}-\d{2}-\d{2}$/.test(p.date)) {
+        return p.date;
+      }
+      return toEATYMD(p.date || p.createdAt);
+    };
+
     if (options?.startDate) {
-      purchases = purchases.filter(p => p.date >= options.startDate!);
+      purchases = purchases.filter(p => getPurchaseYMD(p) >= options.startDate!);
     }
 
     if (options?.endDate) {
-      purchases = purchases.filter(p => p.date <= options.endDate!);
+      purchases = purchases.filter(p => getPurchaseYMD(p) <= options.endDate!);
     }
 
     return purchases;
