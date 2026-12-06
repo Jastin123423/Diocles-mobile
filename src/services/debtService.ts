@@ -1,5 +1,13 @@
 import { db } from '../db/storage';
-import { DebtRecord, DebtSummary, DebtType, DebtStatus, DebtPayment, User } from '../types';
+import {
+  DebtRecord,
+  DebtSummary,
+  DebtType,
+  DebtStatus,
+  DebtPayment,
+  DebtAutoNotifyFrequency,
+  User,
+} from '../types';
 import { generateUUID } from '../utils/crypto';
 import { toEATYMD } from '../utils/formatters';
 
@@ -98,7 +106,7 @@ export class DebtService {
    * Get Debt Dashboard Summary Metrics with user filtering
    */
   public static getSummary(currentUser?: User): DebtSummary {
-    const debts = this.getAllDebts(currentUser);
+    const debts = this.getAllDebts(currentUser).filter(d => !d.isFrozen);
 
     const summary: DebtSummary = {
       weDemand: {
@@ -165,6 +173,7 @@ export class DebtService {
       contact?: string;
       notes?: string;
       shopId?: string;
+      preferredSender?: string;
     },
     user: User
   ): DebtRecord {
@@ -201,6 +210,9 @@ export class DebtService {
       dueDate: input.dueDate || undefined,
       contact: (input.contact || '').trim() || undefined,
       notes: (input.notes || '').trim() || undefined,
+      preferredSender: (input.preferredSender || '').trim() || undefined,
+      reminders: [],
+      isFrozen: false,
       status: initialStatus,
       createdByUserId: user.id,
       createdByName: user.name,
@@ -418,28 +430,142 @@ export class DebtService {
   }
 
   /**
-   * Delete or archive a debt record with ownership check
-   * Admin can delete any, Seller can only delete their own
+   * Freeze a debt record — moves customer to Frozen Users page and disables SMS & Auto-Notify
+   */
+  public static freezeDebt(debtId: string, user: User): boolean {
+    const rawDebts = db.getDebts();
+    const existing = rawDebts.find(d => d.id === debtId);
+    if (!existing) return false;
+
+    if (
+      user.role === 'SELLER' &&
+      !user.permissions?.canManageDebts &&
+      existing.createdByUserId !== user.id
+    ) {
+      return false;
+    }
+
+    const now = new Date().toISOString();
+    const patch: Partial<DebtRecord> = {
+      isFrozen: true,
+      frozenAt: now,
+      frozenByUserId: user.id,
+      frozenByName: user.name,
+      updatedAt: now,
+    };
+
+    db.updateDebt(debtId, patch);
+    const updated = { ...existing, ...patch };
+    db.enqueueSync({
+      id: generateUUID(),
+      operation: 'UPDATE_DEBT',
+      entityType: 'DEBT',
+      entityId: debtId,
+      payload: updated,
+      status: 'PENDING',
+      createdAt: now,
+    });
+
+    return true;
+  }
+
+  /**
+   * Unfreeze a debt record — returns customer to Demanded list and re-enables SMS & Auto-Notify
+   */
+  public static unfreezeDebt(debtId: string, user: User): boolean {
+    const rawDebts = db.getDebts();
+    const existing = rawDebts.find(d => d.id === debtId);
+    if (!existing) return false;
+
+    if (
+      user.role === 'SELLER' &&
+      !user.permissions?.canManageDebts &&
+      existing.createdByUserId !== user.id
+    ) {
+      return false;
+    }
+
+    const now = new Date().toISOString();
+    const patch: Partial<DebtRecord> = {
+      isFrozen: false,
+      frozenAt: undefined,
+      frozenByUserId: undefined,
+      frozenByName: undefined,
+      updatedAt: now,
+    };
+
+    db.updateDebt(debtId, patch);
+    const updated = { ...existing, ...patch };
+    db.enqueueSync({
+      id: generateUUID(),
+      operation: 'UPDATE_DEBT',
+      entityType: 'DEBT',
+      entityId: debtId,
+      payload: updated,
+      status: 'PENDING',
+      createdAt: now,
+    });
+
+    return true;
+  }
+
+  /**
+   * Set or clear a per-customer Auto-Notify schedule override (null = follow global setting)
+   */
+  public static setCustomerAutoNotify(
+    debtId: string,
+    frequency: DebtAutoNotifyFrequency | null,
+    user: User
+  ): boolean {
+    const rawDebts = db.getDebts();
+    const existing = rawDebts.find(d => d.id === debtId);
+    if (!existing) return false;
+
+    if (
+      user.role === 'SELLER' &&
+      !user.permissions?.canManageDebts &&
+      existing.createdByUserId !== user.id
+    ) {
+      return false;
+    }
+
+    const now = new Date().toISOString();
+    const patch: Partial<DebtRecord> = {
+      autoNotifyFrequency: frequency === null ? undefined : frequency,
+      updatedAt: now,
+    };
+
+    db.updateDebt(debtId, patch);
+    const updated = { ...existing, ...patch };
+    db.enqueueSync({
+      id: generateUUID(),
+      operation: 'UPDATE_DEBT',
+      entityType: 'DEBT',
+      entityId: debtId,
+      payload: updated,
+      status: 'PENDING',
+      createdAt: now,
+    });
+
+    return true;
+  }
+
+  /**
+   * Delete a debt record (Admin only)
    */
   public static deleteDebt(debtId: string, currentUser?: User): boolean {
     const rawDebts = db.getDebts();
     const existing = rawDebts.find(d => d.id === debtId);
     if (!existing) return false;
 
-    // Ownership check
-    if (
-      currentUser &&
-      currentUser.role === 'SELLER' &&
-      !currentUser.permissions?.canManageDebts &&
-      existing.createdByUserId !== currentUser.id
-    ) {
+    if (currentUser && currentUser.role !== 'ADMIN') {
       return false;
     }
 
     // Delete from local database
     db.deleteDebt(debtId);
 
-    // CRITICAL FIX: Enqueue DELETE_DEBT sync operation
+    // Enqueue DELETE_DEBT sync operation
     db.enqueueSync({
       id: generateUUID(),
       operation: 'DELETE_DEBT',

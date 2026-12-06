@@ -20,6 +20,7 @@ export interface SellerPermissions {
   canManageSellers?: boolean;     // Manage other sellers
   canRecordPurchases?: boolean;   // Record purchases
   canViewPurchases?: boolean;     // View purchases
+  canManageProjects?: boolean;    // Manage projects, contact lists & bulk SMS
 }
 
 export interface User {
@@ -287,6 +288,9 @@ export interface BusinessSettings {
   lowStockThresholdDefault: number;
   logoUrl?: string;
   themePrimaryColor?: string;
+  debtAutoNotifyFrequency?: DebtAutoNotifyFrequency;
+  debtAutoNotifySender?: BeemSender;
+  debtAutoNotifyLastRunAt?: string;
 }
 
 export interface AuditLog {
@@ -398,6 +402,33 @@ export interface DebtPayment {
   createdAt: string;
 }
 
+export const BEEM_SENDERS = ['DIOCLES L', 'P HARDWARE', 'GOBA STNARY'] as const;
+export type BeemSender = (typeof BEEM_SENDERS)[number];
+
+export type DebtAutoNotifyFrequency =
+  | 'OFF'
+  | 'TWICE_PER_DAY'
+  | 'ONCE_PER_DAY'
+  | 'ONCE_PER_2_DAYS';
+
+export interface DebtAutoNotifySettings {
+  frequency: DebtAutoNotifyFrequency;
+  defaultSender: BeemSender;
+  lastRunAt?: string;
+}
+
+export interface DebtReminderLog {
+  id: string;
+  sentAt: string;
+  sender: string;
+  phone: string;
+  message: string;
+  success: boolean;
+  error?: string;
+  sentBy?: string;
+  source?: 'MANUAL' | 'AUTO';
+}
+
 export interface DebtRecord {
   id: string;
   type: DebtType; // 'WE_DEMAND' (Tunadai - People who owe us) | 'THEY_DEMAND' (Wanatudai - People we owe)
@@ -415,6 +446,14 @@ export interface DebtRecord {
   paidByUserId?: string;
   paidByName?: string;
   paymentNotes?: string;
+  preferredSender?: string; // Selected Beem SMS Sender ID for WE_DEMAND debts
+  reminders?: DebtReminderLog[]; // History of sent/failed SMS reminders
+  lastReminderSentAt?: string; // Timestamp of last successful SMS reminder
+  isFrozen?: boolean; // Moved to Frozen Users list (all SMS/Auto-Notify strictly OFF)
+  frozenAt?: string;
+  frozenByUserId?: string;
+  frozenByName?: string;
+  autoNotifyFrequency?: DebtAutoNotifyFrequency; // Optional per-customer schedule override
   createdByUserId: string;
   createdByName: string;
   shopId?: string; // Optional context tag
@@ -483,3 +522,80 @@ export interface AppNotification {
   createdAt: string;
   readByUserIds: string[]; // List of user IDs who marked this notification as read
 }
+
+// ==========================================
+// 3. PROJECTS & BULK SMS MESSAGING
+// ==========================================
+export const PROJECT_COLORS = ['emerald', 'blue', 'amber', 'violet', 'rose', 'cyan'] as const;
+export type ProjectColor = (typeof PROJECT_COLORS)[number];
+
+export interface ProjectContact {
+  id: string;
+  name: string;
+  phone: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description?: string;
+  color: ProjectColor;
+  contacts: ProjectContact[];
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+}
+
+export interface MessageTemplate {
+  id: string;
+  title: string;
+  sender: BeemSender;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+}
+
+export interface SentMessageRecipient {
+  contactId: string;
+  name: string;
+  phone: string;
+  success: boolean;
+  error?: string;
+}
+
+export type SentMessageStatus = 'SENT' | 'PARTIAL' | 'FAILED';
+
+export type ScheduledMessageStatus = 'PENDING' | 'SENT' | 'PARTIAL' | 'FAILED';
+
+export interface ScheduledMessageResult {
+  contactId: string;
+  name: string;
+  phone: string;
+  success: boolean;
+  ok?: boolean;
+  error?: string;
+}
+
+export interface SentMessageRecord {
+  id: string;
+  projectId: string;
+  projectName: string;
+  sender: BeemSender;
+  body: string;
+  sentAt: string;
+  sentBy?: string;
+  sentByName?: string;
+  status: SentMessageStatus;
+  stats: {
+    total: number;
+    sent: number;
+    failed: number;
+  };
+  recipients: SentMessageRecipient[];
+  retryCount?: number;
+  lastRetriedAt?: string;
+}
+

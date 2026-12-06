@@ -17,6 +17,7 @@ import {
   FileText,
   Bell,
   DollarSign,
+  FolderKanban,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { NotificationService } from '../../services/notificationService';
@@ -136,6 +137,12 @@ export const Sidebar: React.FC = () => {
       icon: Users,
       requiresPermission: 'canManageSellers',
     },
+    {
+      id: 'projects',
+      label: 'Projects & SMS',
+      icon: FolderKanban,
+      requiresPermission: 'canManageProjects',
+    },
 
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
@@ -151,6 +158,11 @@ export const Sidebar: React.FC = () => {
       icon: FileText,
       badge: overdueDebtsCount > 0 ? `${overdueDebtsCount} Overdue` : undefined,
       badgeColor: 'red',
+    },
+    {
+      id: 'projects',
+      label: 'Projects & SMS',
+      icon: FolderKanban,
     },
     {
       id: 'notifications',

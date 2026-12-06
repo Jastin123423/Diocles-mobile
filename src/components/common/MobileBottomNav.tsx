@@ -55,11 +55,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
         'reports',
         'shops',
         'sellers',
+        'projects',
         'notifications',
         'receipts',
         'settings',
       ].includes(activeTab)
-    : ['shops', 'sellers', 'purchases', 'expenses', 'reports', 'debts', 'notifications', 'data_management', 'settings'].includes(activeTab);
+    : ['shops', 'sellers', 'purchases', 'expenses', 'reports', 'debts', 'projects', 'notifications', 'data_management', 'settings'].includes(activeTab);
 
   return (
     <nav

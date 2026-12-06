@@ -517,28 +517,88 @@ export class SyncService {
 
       cloudData.debts.forEach((cloudDebt: any) => {
         const index = mergedDebts.findIndex(d => d.id === cloudDebt.id);
+        const existingLocal = index !== -1 ? mergedDebts[index] : undefined;
+
+        let parsedPayments = existingLocal?.payments || [];
+        if (cloudDebt.payments) {
+          try {
+            const p =
+              typeof cloudDebt.payments === 'string'
+                ? JSON.parse(cloudDebt.payments)
+                : cloudDebt.payments;
+            if (Array.isArray(p)) parsedPayments = p;
+          } catch {
+            // keep existing local payments
+          }
+        }
+
+        let parsedReminders = existingLocal?.reminders || [];
+        const rawReminders = cloudDebt.reminders ?? cloudDebt.reminder_logs;
+        if (rawReminders) {
+          try {
+            const r =
+              typeof rawReminders === 'string' ? JSON.parse(rawReminders) : rawReminders;
+            if (Array.isArray(r)) parsedReminders = r;
+          } catch {
+            // keep existing local reminders
+          }
+        }
+
+        const rawIsFrozen =
+          cloudDebt.is_frozen !== undefined
+            ? !!cloudDebt.is_frozen
+            : cloudDebt.isFrozen !== undefined
+            ? !!cloudDebt.isFrozen
+            : existingLocal?.isFrozen;
+
         const debtData = {
           id: cloudDebt.id,
           type: cloudDebt.type,
-          debtorName: cloudDebt.debtor_name,
-          productDescription: cloudDebt.product_description,
+          debtorName: cloudDebt.debtor_name ?? cloudDebt.debtorName,
+          productDescription: cloudDebt.product_description ?? cloudDebt.productDescription,
           amount: cloudDebt.amount,
-          paidAmount: cloudDebt.paid_amount,
-          remainingAmount: cloudDebt.remaining_amount,
-          payments: [],
-          dueDate: cloudDebt.due_date,
+          paidAmount: cloudDebt.paid_amount ?? cloudDebt.paidAmount,
+          remainingAmount: cloudDebt.remaining_amount ?? cloudDebt.remainingAmount,
+          payments: parsedPayments,
+          dueDate: cloudDebt.due_date ?? cloudDebt.dueDate,
           contact: cloudDebt.contact,
           notes: cloudDebt.notes,
           status: cloudDebt.status,
-          paidAt: cloudDebt.paid_at,
-          paidByUserId: cloudDebt.paid_by_user_id,
-          paidByName: cloudDebt.paid_by_name,
-          paymentNotes: cloudDebt.payment_notes,
-          createdByUserId: cloudDebt.created_by_user_id,
-          createdByName: cloudDebt.created_by_name,
-          shopId: cloudDebt.shop_id,
-          createdAt: cloudDebt.created_at,
-          updatedAt: cloudDebt.updated_at,
+          paidAt: cloudDebt.paid_at ?? cloudDebt.paidAt,
+          paidByUserId: cloudDebt.paid_by_user_id ?? cloudDebt.paidByUserId,
+          paidByName: cloudDebt.paid_by_name ?? cloudDebt.paidByName,
+          paymentNotes: cloudDebt.payment_notes ?? cloudDebt.paymentNotes,
+          preferredSender:
+            cloudDebt.preferred_sender ??
+            cloudDebt.preferredSender ??
+            existingLocal?.preferredSender,
+          reminders: parsedReminders,
+          lastReminderSentAt:
+            cloudDebt.last_reminder_sent_at ??
+            cloudDebt.lastReminderSentAt ??
+            existingLocal?.lastReminderSentAt,
+          isFrozen: rawIsFrozen,
+          frozenAt:
+            cloudDebt.frozen_at ?? cloudDebt.frozenAt ?? (rawIsFrozen ? existingLocal?.frozenAt : undefined),
+          frozenByUserId:
+            cloudDebt.frozen_by_user_id ??
+            cloudDebt.frozenByUserId ??
+            (rawIsFrozen ? existingLocal?.frozenByUserId : undefined),
+          frozenByName:
+            cloudDebt.frozen_by_name ??
+            cloudDebt.frozenByName ??
+            (rawIsFrozen ? existingLocal?.frozenByName : undefined),
+          autoNotifyFrequency:
+            cloudDebt.auto_notify_frequency !== undefined
+              ? cloudDebt.auto_notify_frequency || undefined
+              : cloudDebt.autoNotifyFrequency !== undefined
+              ? cloudDebt.autoNotifyFrequency || undefined
+              : existingLocal?.autoNotifyFrequency,
+          createdByUserId: cloudDebt.created_by_user_id ?? cloudDebt.createdByUserId,
+          createdByName: cloudDebt.created_by_name ?? cloudDebt.createdByName,
+          shopId: cloudDebt.shop_id ?? cloudDebt.shopId,
+          createdAt: cloudDebt.created_at ?? cloudDebt.createdAt,
+          updatedAt: cloudDebt.updated_at ?? cloudDebt.updatedAt,
         };
 
         if (index === -1) {
@@ -664,6 +724,18 @@ export class SyncService {
         mergedSettings.receiptHeaderNote = cloudData.settings.receipt_header_note;
       if (cloudData.settings.receipt_footer_note)
         mergedSettings.receiptFooterNote = cloudData.settings.receipt_footer_note;
+      const cloudAutoFreq =
+        cloudData.settings.debt_auto_notify_frequency ??
+        cloudData.settings.debtAutoNotifyFrequency;
+      if (cloudAutoFreq) mergedSettings.debtAutoNotifyFrequency = cloudAutoFreq;
+      const cloudAutoSender =
+        cloudData.settings.debt_auto_notify_sender ??
+        cloudData.settings.debtAutoNotifySender;
+      if (cloudAutoSender) mergedSettings.debtAutoNotifySender = cloudAutoSender;
+      const cloudAutoLastRun =
+        cloudData.settings.debt_auto_notify_last_run_at ??
+        cloudData.settings.debtAutoNotifyLastRunAt;
+      if (cloudAutoLastRun) mergedSettings.debtAutoNotifyLastRunAt = cloudAutoLastRun;
 
       db.saveSettings(mergedSettings);
     }

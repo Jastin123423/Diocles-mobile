@@ -48,6 +48,7 @@ const PERMISSION_DEFS: { key: PermissionKey; label: string; hint: string; color:
   { key: 'canRecordExpenses',  label: 'Record Expenses',  hint: 'Add new expense entries',         color: 'lime' },
   { key: 'canManageShops',     label: 'Manage Shops',     hint: 'Create / edit shop units',        color: 'pink' },
   { key: 'canManageSellers',   label: 'Manage Sellers',   hint: 'Create / edit other sellers',     color: 'slate' },
+  { key: 'canManageProjects',  label: 'Manage Projects & SMS', hint: 'Manage contact lists & bulk SMS broadcasts', color: 'blue' },
 ];
 
 const badgeClassFor = (color: string) => {

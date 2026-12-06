@@ -28,8 +28,10 @@ const isValidSender = (s?: string): s is BeemSender =>
 
 function buildAuthHeaders(): Record<string, string> {
   const token = CloudflareApi.getToken();
+  const deviceId = typeof localStorage !== 'undefined' ? localStorage.getItem('omnibiz_device_id') || '' : '';
   return {
     'Content-Type': 'application/json',
+    ...(deviceId ? { 'X-Device-ID': deviceId } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
 }
@@ -39,6 +41,7 @@ export async function sendBeemSMS(params: {
   phone: string;
   message: string;
   sourceAddr: BeemSender;
+  debtId?: string;
 }): Promise<{ success: boolean; error?: string; data?: any }> {
   const phone = normalizePhone(params.phone);
   if (!phone) return { success: false, error: 'Namba ya simu si sahihi' };
@@ -55,6 +58,7 @@ export async function sendBeemSMS(params: {
         phone,
         message: params.message,
         sender: params.sourceAddr,
+        ...(params.debtId ? { debtId: params.debtId } : {}),
       }),
     });
 
@@ -161,15 +165,24 @@ export function buildReminderMessage(debt: DebtRecord, currencySymbol = 'TSh'): 
   );
 }
 
-// Send reminder for ONE debt record (manual click)
+// Send reminder for ONE debt record (manual or auto)
 export async function sendDebtReminder(
   debt: DebtRecord,
-  opts: { currencySymbol?: string; senderOverride?: BeemSender; sentById?: string } = {}
+  opts: {
+    currencySymbol?: string;
+    senderOverride?: BeemSender;
+    sentById?: string;
+    source?: 'MANUAL' | 'AUTO';
+  } = {}
 ): Promise<{
   success: boolean;
   log?: DebtReminderLog;
   error?: string;
 }> {
+  if (debt.isFrozen) {
+    return { success: false, error: 'Mteja huyu amesitishwa (Frozen) — huduma za ujumbe zimezimwa.' };
+  }
+
   const sender = (opts.senderOverride || debt.preferredSender) as BeemSender;
 
   if (!isValidSender(sender)) {
@@ -195,6 +208,7 @@ export async function sendDebtReminder(
     phone: debt.contact,
     message,
     sourceAddr: sender,
+    debtId: debt.id,
   });
 
   const log: DebtReminderLog = {
@@ -206,6 +220,7 @@ export async function sendDebtReminder(
     success: res.success,
     error: res.error,
     sentBy: opts.sentById || '',
+    source: opts.source || 'MANUAL',
   };
 
   return { success: res.success, log, error: res.error };

@@ -85,7 +85,9 @@ export class CloudflareApi {
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-      throw new Error(error.error || `API Error: ${response.status}`);
+      const apiErr: any = new Error(error.error || `API Error: ${response.status}`);
+      apiErr.status = response.status;
+      throw apiErr;
     }
 
     return await response.json();
@@ -398,6 +400,73 @@ export class CloudflareApi {
       method: 'PUT',
       body: JSON.stringify(settings),
     });
+  }
+
+  // ==========================================
+  // PROJECTS & CONTACTS ENDPOINTS
+  // ==========================================
+
+  static async getProjects(): Promise<{ success: boolean; projects: any[] }> {
+    return this.request('/projects');
+  }
+
+  static async createProject(payload: {
+    id?: string;
+    name: string;
+    description?: string;
+    color: string;
+    createdBy?: string;
+  }): Promise<{ success: boolean; project: any }> {
+    return this.request('/projects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  static async updateProject(
+    id: string,
+    payload: { name: string; description?: string; color: string }
+  ): Promise<{ success: boolean; project: any }> {
+    return this.request(`/projects/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  static async deleteProject(id: string): Promise<{ success: boolean }> {
+    return this.request(`/projects/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  static async addProjectContact(
+    projectId: string,
+    payload: { id?: string; name: string; phone: string; notes?: string; createdBy?: string }
+  ): Promise<{ success: boolean; contact: any }> {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/contacts`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  static async updateProjectContact(
+    projectId: string,
+    payload: { contactId: string; name: string; phone: string; notes?: string }
+  ): Promise<{ success: boolean; contact: any }> {
+    return this.request(`/projects/${encodeURIComponent(projectId)}/contacts`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  static async deleteProjectContact(
+    projectId: string,
+    contactId: string
+  ): Promise<{ success: boolean }> {
+    return this.request(
+      `/projects/${encodeURIComponent(projectId)}/contacts?contactId=${encodeURIComponent(contactId)}`,
+      { method: 'DELETE' }
+    );
   }
 
   // ==========================================

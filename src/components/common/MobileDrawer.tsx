@@ -24,6 +24,7 @@ import {
   CheckCircle2,
   AlertCircle,
   ChevronRight,
+  FolderKanban,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { NotificationService } from '../../services/notificationService';
@@ -181,6 +182,14 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
       category: 'management',
       requiresPermission: 'canManageSellers',
     },
+    {
+      id: 'projects',
+      label: 'Projects & Messaging',
+      subtitle: 'Wateja, orodha na ujumbe wa SMS',
+      icon: FolderKanban,
+      category: 'management',
+      requiresPermission: 'canManageProjects',
+    },
 
     { id: 'settings', label: 'Seller Settings', subtitle: 'Mpangilio wa akaunti', icon: Settings, category: 'system' },
   ];
@@ -195,6 +204,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({ isOpen, onClose }) =
     { id: 'purchases', label: 'Purchases & Stock-In', subtitle: 'Manunuzi na gharama za mzigo', icon: Truck, category: 'operations' },
     { id: 'expenses', label: 'Operational Expenses', subtitle: 'Matumizi ya duka na kampuni', icon: TrendingDown, category: 'operations' },
     { id: 'debts', label: 'Debt Management (Madeni)', subtitle: 'Daftari la madeni na vikumbusho', icon: FileText, badge: overdueDebtsCount > 0 ? `${overdueDebtsCount} Overdue` : undefined, badgeColor: 'red', category: 'management' },
+    { id: 'projects', label: 'Projects & Messaging', subtitle: 'Wateja, orodha na ujumbe wa SMS', icon: FolderKanban, category: 'management' },
     { id: 'reports', label: 'Reports & Analytics', subtitle: 'Ripoti za kifedha na faida', icon: BarChart3, category: 'management' },
     { id: 'sellers', label: 'Sellers & Staff Accounts', subtitle: 'Wauzaji, maduka na password', icon: Users, category: 'management' },
     { id: 'notifications', label: 'Notification Center', subtitle: 'Tahadhari na taarifa za mfumo', icon: Bell, badge: unreadNotifsCount > 0 ? unreadNotifsCount : undefined, badgeColor: 'red', category: 'management' },

@@ -6,6 +6,7 @@ import {
   DebtType,
   InventoryMovement,
   Product,
+  Project,
   Purchase,
   Sale,
   Shop,
@@ -1336,3 +1337,97 @@ export async function downloadPurchasesPdf(params: {
   const safeShop = shopName.toLowerCase().replace(/\s+/g, '_');
   return saveAndOpenPdf(doc, `Purchases_${safeShop}_${safePeriod}_${toEATYMD()}.pdf`);
 }
+
+// ============================================================================
+// 9. PROJECT CONTACTS DIRECTORY PDF
+// ============================================================================
+export async function downloadProjectContactsPdf(params: {
+  project: Project;
+  settings: BusinessSettings;
+}): Promise<SaveDocumentResult> {
+  const { project, settings } = params;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+  const formatPhone = (raw: string): string => {
+    let v = String(raw || '').trim().replace(/[^\d+]/g, '');
+    if (v.startsWith('+')) v = v.slice(1);
+    if (v.startsWith('00')) v = v.slice(2);
+    if (v.startsWith('0')) v = `255${v.slice(1)}`;
+    if (v.startsWith('255') && v.length === 12) {
+      return `0${v.slice(3, 6)} ${v.slice(6, 9)} ${v.slice(9)}`;
+    }
+    return raw || '-';
+  };
+
+  const accentMap: Record<string, [number, number, number]> = {
+    emerald: [5, 150, 105],
+    blue: [37, 99, 235],
+    amber: [217, 119, 6],
+    violet: [124, 58, 237],
+    rose: [225, 29, 72],
+    cyan: [8, 145, 178],
+  };
+  const accent = accentMap[project.color] || [37, 99, 235];
+
+  let y = drawDocumentHeader(
+    doc,
+    settings.businessName || 'Diocres POS',
+    `Project Contacts — ${project.name}`,
+    [
+      `Total Contacts: ${(project.contacts || []).length}`,
+      `Generated: ${formatDateTime(new Date().toISOString())} EAT`,
+    ],
+    accent
+  );
+
+  if (project.description) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(71, 85, 105);
+    const wrapped = doc.splitTextToSize(project.description, doc.internal.pageSize.getWidth() - 28);
+    doc.text(wrapped, 14, y);
+    y += wrapped.length * 4.5 + 4;
+  }
+
+  const contacts = project.contacts || [];
+  autoTable(doc, {
+    startY: y,
+    margin: { left: 14, right: 14, bottom: 18 },
+    head: [['#', 'Contact Name', 'Phone Number', 'Notes']],
+    body:
+      contacts.length > 0
+        ? contacts.map((c, idx) => [
+            String(idx + 1),
+            c.name || '-',
+            formatPhone(c.phone),
+            c.notes || '-',
+          ])
+        : [['-', 'No contacts recorded in this project.', '', '']],
+    styles: {
+      fontSize: 8.5,
+      cellPadding: 2.5,
+      textColor: [15, 23, 42],
+    },
+    headStyles: {
+      fillColor: [30, 41, 59],
+      textColor: [255, 255, 255],
+      fontStyle: 'bold',
+    },
+    columnStyles: {
+      0: { cellWidth: 12, halign: 'center' },
+      1: { fontStyle: 'bold', cellWidth: 52 },
+      2: { cellWidth: 38 },
+      3: { cellWidth: 'auto' },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+  });
+
+  addPageFooters(
+    doc,
+    `${settings.businessName || 'Diocres POS'} - Project Contacts (${project.name})`
+  );
+
+  const safeName = project.name.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Project';
+  return saveAndOpenPdf(doc, `Project_${safeName}_Contacts_${toEATYMD()}.pdf`);
+}
+

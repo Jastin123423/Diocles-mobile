@@ -12,6 +12,7 @@ import { LoginView } from './components/auth/LoginView';
 // Common / Shared Independent Modules
 import { DebtManagement } from './components/debt/DebtManagement';
 import { NotificationCenter } from './components/notifications/NotificationCenter';
+import { Projects } from './components/project/Projects';
 
 // Seller Views
 import { SellerDashboard } from './components/seller/SellerDashboard';
@@ -103,6 +104,11 @@ const MainLayout: React.FC = () => {
             return <AdminSellers />;
           }
           return <SellerDashboard />;
+        case 'projects':
+          if (permissions.canManageProjects) {
+            return <Projects />;
+          }
+          return <SellerDashboard />;
         case 'my_sales':
           return <SellerSales />;
         case 'receipts':
@@ -136,6 +142,8 @@ const MainLayout: React.FC = () => {
         return <AdminExpenses />;
       case 'reports':
         return <AdminReports />;
+      case 'projects':
+        return <Projects />;
       case 'data_management':
         return <AdminDataManagement />;
       case 'settings':

@@ -3,6 +3,8 @@ import { db, DatabaseState } from '../db/storage';
 import { AuthService, INACTIVITY_TIMEOUT_MS } from '../services/authService';
 import { SyncService, SyncState } from '../services/syncService';
 import { CloudflareApi } from '../services/cloudflareApi';
+import { DebtService } from '../services/debtService';
+import { loadAutoNotifySettings, runAutoNotifyCheck } from '../services/debtAutoNotify';
 import { User, Sale, ToastMessage, Shop } from '../types';
 import { getColorOption } from '../utils/colors';
 import { generateUUID } from '../utils/crypto';
@@ -273,6 +275,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return () => clearInterval(interval);
   }, [currentUser]);
+
+  // 3b. Background Debt Auto-Notify SMS check (respects 7:00 AM EAT & 9-10h anti-spam limits)
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const checkAutoNotify = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const config = loadAutoNotifySettings();
+      const allDebts = DebtService.getAllDebts(currentUser);
+      const hasAnyCustomActive = allDebts.some(
+        d =>
+          !d.isFrozen &&
+          d.type === 'WE_DEMAND' &&
+          d.status !== 'PAID' &&
+          d.autoNotifyFrequency !== undefined &&
+          d.autoNotifyFrequency !== 'OFF'
+      );
+      if (config.frequency === 'OFF' && !hasAnyCustomActive) return;
+
+      try {
+        await runAutoNotifyCheck({
+          currentUser,
+          currencySymbol: db.getSettings().currencySymbol || 'TSh',
+          settingsOverride: config,
+        });
+      } catch (err) {
+        console.warn('[AutoNotify] Background check failed:', err);
+      }
+    };
+
+    const initialTimer = setTimeout(checkAutoNotify, 8000);
+    const interval = setInterval(checkAutoNotify, 15 * 60 * 1000);
+
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
+  }, [currentUser?.id]);
 
   // 4. Push on reconnect
   useEffect(() => {
