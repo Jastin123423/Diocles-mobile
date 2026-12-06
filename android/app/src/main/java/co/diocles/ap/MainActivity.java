@@ -1,4 +1,4 @@
-package com.diocres.hardwaresolutions;
+package co.diocles.ap;
 
 import android.graphics.Color;
 import android.os.Build;

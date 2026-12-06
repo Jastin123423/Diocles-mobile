@@ -189,17 +189,31 @@ export class AuthService {
       permissions: user.permissions,
     });
 
-    // Try cloud login in background (non-blocking)
-    CloudflareApi.login(username, plainPassword)
-      .then(result => {
-        if (result.success && result.token) {
+    // Obtain cloud auth token (bounded wait so offline/slow connections never block login)
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      try {
+        const cloudLoginPromise = CloudflareApi.login(user.username, plainPassword);
+        const timeoutPromise = new Promise<null>(resolve => setTimeout(() => resolve(null), 5000));
+        const result = await Promise.race([cloudLoginPromise, timeoutPromise]);
+        if (result && result.success && result.token) {
           CloudflareApi.setToken(result.token);
           console.log('Cloud token stored for future sync');
+        } else if (result === null) {
+          // Still capture token if slow request finishes shortly after
+          cloudLoginPromise
+            .then(lateResult => {
+              if (lateResult?.success && lateResult.token) {
+                CloudflareApi.setToken(lateResult.token);
+              }
+            })
+            .catch(() => {
+              /* ignore */
+            });
         }
-      })
-      .catch(() => {
-        console.log('Cloud login deferred - will sync later');
-      });
+      } catch (err) {
+        console.log('Cloud login deferred - will sync later:', err);
+      }
+    }
 
     return { success: true, user };
   }

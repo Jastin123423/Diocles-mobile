@@ -1,4 +1,4 @@
-package com.diocres.hardwaresolutions;
+package co.diocles.ap;
 
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;

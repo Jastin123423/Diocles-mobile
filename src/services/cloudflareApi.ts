@@ -29,11 +29,22 @@ export class CloudflareApi {
   }
 
   static setToken(token: string): void {
-    this.token = token;
-    localStorage.setItem('omnibiz_auth_token', token);
+    const clean = String(token || '').trim();
+    this.token = clean || null;
+    if (clean) {
+      localStorage.setItem('omnibiz_auth_token', clean);
+    } else {
+      localStorage.removeItem('omnibiz_auth_token');
+    }
   }
 
   static getToken(): string | null {
+    if (!this.token && typeof localStorage !== 'undefined') {
+      const stored = localStorage.getItem('omnibiz_auth_token');
+      if (stored && stored.trim()) {
+        this.token = stored.trim();
+      }
+    }
     return this.token;
   }
 
@@ -71,10 +82,11 @@ export class CloudflareApi {
       throw new Error('OFFLINE: Cannot reach cloud endpoint');
     }
 
+    const token = this.getToken();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Device-ID': this.getDeviceId(),
-      ...(this.token ? { 'Authorization': `Bearer ${this.token}` } : {}),
+      ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
       ...(options.headers as Record<string, string>),
     };
 
@@ -117,14 +129,14 @@ export class CloudflareApi {
     token?: string;
     error?: string;
   }> {
-    return this.request('/auth/login', {
+    return this.request('/login', {
       method: 'POST',
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username: username.trim(), password }),
     });
   }
 
   static async logout(userId: string): Promise<{ success: boolean }> {
-    return this.request('/auth/logout', {
+    return this.request('/logout', {
       method: 'POST',
       body: JSON.stringify({ userId }),
     });
