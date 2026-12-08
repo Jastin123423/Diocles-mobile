@@ -737,6 +737,19 @@ export class SyncService {
         cloudData.settings.debtAutoNotifyLastRunAt;
       if (cloudAutoLastRun) mergedSettings.debtAutoNotifyLastRunAt = cloudAutoLastRun;
 
+      const cloudSmsQuota = cloudData.settings.sms_quota ?? cloudData.settings.smsQuota;
+      if (cloudSmsQuota && typeof cloudSmsQuota === 'object') {
+        const localTs = mergedSettings.smsQuota?.updatedAt
+          ? new Date(mergedSettings.smsQuota.updatedAt).getTime()
+          : 0;
+        const cloudTs = cloudSmsQuota.updatedAt
+          ? new Date(cloudSmsQuota.updatedAt).getTime()
+          : 0;
+        if (cloudTs > localTs) {
+          mergedSettings.smsQuota = cloudSmsQuota;
+        }
+      }
+
       db.saveSettings(mergedSettings);
     }
   }

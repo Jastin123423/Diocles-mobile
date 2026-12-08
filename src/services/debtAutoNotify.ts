@@ -10,8 +10,9 @@ import {
 } from '../types';
 import { generateUUID } from '../utils/crypto';
 import { toEATYMD } from '../utils/formatters';
-import { normalizePhone, sendDebtReminder } from './beemService';
+import { buildReminderMessage, normalizePhone, sendDebtReminder } from './beemService';
 import { DebtService } from './debtService';
+import { calculateSmsParts, checkSmsQuota, getSmsQuotaState } from './smsQuotaService';
 
 const STORAGE_KEY = 'diocres_debt_auto_notify_settings';
 const EAT_OFFSET_MS = 3 * 60 * 60 * 1000; // Africa/Dar_es_Salaam (UTC+3, no DST)
@@ -393,7 +394,7 @@ export interface RunAutoNotifyParams {
 }
 
 export interface RunAutoNotifyResult {
-  skippedReason?: 'IN_PROGRESS';
+  skippedReason?: 'IN_PROGRESS' | 'NO_SMS_CREDITS';
   eligibleCount: number;
   sent: number;
   failed: number;
@@ -416,6 +417,16 @@ export async function runAutoNotifyCheck({
     };
   }
 
+  if (getSmsQuotaState().remaining <= 0) {
+    return {
+      skippedReason: 'NO_SMS_CREDITS',
+      eligibleCount: 0,
+      sent: 0,
+      failed: 0,
+      waitingForWindow: 0,
+    };
+  }
+
   isAutoNotifyRunInProgress = true;
   try {
     const config = settingsOverride || loadAutoNotifySettings();
@@ -429,6 +440,7 @@ export async function runAutoNotifyCheck({
     let sent = 0;
     let failed = 0;
     let waitingForWindow = 0;
+    let stoppedByQuota = false;
 
     for (const debt of candidates) {
       const effectiveFreq = getEffectiveAutoNotifyFrequency(debt, config);
@@ -439,13 +451,25 @@ export async function runAutoNotifyCheck({
         continue;
       }
 
+      const nextParts = calculateSmsParts(buildReminderMessage(debt, currencySymbol));
+      if (!checkSmsQuota(nextParts).allowed) {
+        stoppedByQuota = true;
+        break;
+      }
+
       const senderToUse = (debt.preferredSender || config.defaultSender) as BeemSender;
       const result = await sendDebtReminder(debt, {
         currencySymbol,
         sentById: currentUser.id,
+        sentByName: currentUser.name,
         senderOverride: senderToUse,
         source: 'AUTO',
       });
+
+      if (result.quotaBlocked) {
+        stoppedByQuota = true;
+        break;
+      }
 
       if (result.log) {
         const existingLogs = Array.isArray(debt.reminders) ? debt.reminders : [];
@@ -474,6 +498,7 @@ export async function runAutoNotifyCheck({
     saveAutoNotifySettings(updatedConfig, { syncCloud: sent > 0 });
 
     return {
+      ...(stoppedByQuota ? { skippedReason: 'NO_SMS_CREDITS' as const } : {}),
       eligibleCount: candidates.length,
       sent,
       failed,

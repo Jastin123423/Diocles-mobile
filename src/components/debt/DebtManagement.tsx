@@ -47,6 +47,8 @@ import {
 } from 'lucide-react';
 import { downloadDebtsPdf } from '../../services/pdfService';
 import { sendDebtReminder, normalizePhone } from '../../services/beemService';
+import { useSmsQuota } from '../../services/smsQuotaService';
+import { SmsQuotaPanel } from '../common/SmsQuotaPanel';
 import {
   AUTO_NOTIFY_OPTIONS,
   evaluateDebtSendWindow,
@@ -100,6 +102,8 @@ export const DebtManagement: React.FC = () => {
   );
   const [isRunningAutoNotify, setIsRunningAutoNotify] = useState(false);
   const [freezeRefreshTick, setFreezeRefreshTick] = useState(0);
+  const smsQuota = useSmsQuota();
+  const [openAddSmsTrigger, setOpenAddSmsTrigger] = useState(0);
 
   // Sync UI state when cloud-pulled settings arrive after refresh
   useEffect(() => {
@@ -612,6 +616,19 @@ export const DebtManagement: React.FC = () => {
         return;
       }
 
+      if (result.skippedReason === 'NO_SMS_CREDITS') {
+        addToast({
+          type: 'error',
+          title: 'SMS Credits Zimeisha (0)',
+          description:
+            result.sent > 0
+              ? `Ujumbe ${result.sent} umetumwa kabla ya salio kuisha. Bonyeza Add Messages ili kuendelea.`
+              : 'Salio la SMS ni 0. Bonyeza Add Messages ili kuwasha tena huduma ya SMS.',
+        });
+        setOpenAddSmsTrigger(t => t + 1);
+        return;
+      }
+
       if (result.eligibleCount === 0) {
         addToast({
           type: 'info',
@@ -779,14 +796,37 @@ export const DebtManagement: React.FC = () => {
       return;
     }
 
+    if (smsQuota.remaining <= 0) {
+      addToast({
+        type: 'error',
+        title: 'Salio la SMS Limeisha (0)',
+        description: 'Ongeza SMS kwa kubonyeza Add Messages ili kutuma vikumbusho.',
+      });
+      setOpenAddSmsTrigger(t => t + 1);
+      return;
+    }
+
     setSendingDebtId(debt.id);
 
     try {
       const result = await sendDebtReminder(debt, {
         currencySymbol: settings.currencySymbol,
         sentById: currentUser.id,
+        sentByName: currentUser.name,
         source: 'MANUAL',
       });
+
+      if (result.quotaBlocked) {
+        addToast({
+          type: 'error',
+          title: 'Salio la SMS Halitoshi',
+          description:
+            result.error ||
+            'Ongeza ujumbe zaidi (Add Messages) ili kuendelea kutuma SMS.',
+        });
+        setOpenAddSmsTrigger(t => t + 1);
+        return;
+      }
 
       const log: DebtReminderLog | undefined = result.log
         ? { ...result.log, sentBy: currentUser.id || '' }
@@ -805,16 +845,17 @@ export const DebtManagement: React.FC = () => {
       }
 
       if (result.success) {
+        const partsLabel = result.smsParts ? ` (${result.smsParts} SMS)` : '';
         addToast({
           type: 'success',
           title: 'Ujumbe Umetumwa',
-          description: `Vikumbusho kwa ${debt.debtorName} (${debt.contact}) vimetumwa kupitia "${sender}".`,
+          description: `Kikumbusho kwa ${debt.debtorName} (${debt.contact}) kimetumwa kupitia "${sender}"${partsLabel}.`,
         });
       } else {
         addToast({
           type: 'error',
-          title: 'Imeshindikana Kutuma',
-          description: result.error || 'Hitilafu ya Beem API.',
+          title: 'Imeshindikana Kutuma (0 SMS zimekatwa)',
+          description: result.error || 'Hitilafu ya Beem API. Salio lako halijapunguzwa.',
         });
       }
     } catch (err: any) {
@@ -1463,6 +1504,9 @@ export const DebtManagement: React.FC = () => {
         </div>
       ) : (
         <div className="flex-1 overflow-y-auto p-4 space-y-4 pb-24">
+          {/* System-wide SMS Balance & Add Messages Bar */}
+          <SmsQuotaPanel variant="compact" openAddTrigger={openAddSmsTrigger} />
+
           {/* Summary KPI cards */}
           <div className="grid grid-cols-1 gap-4">
             {/* TUNADAI */}
@@ -1877,6 +1921,25 @@ export const DebtManagement: React.FC = () => {
             </div>
 
             <div className="p-4 space-y-4 text-xs overflow-y-auto flex-1">
+              {smsQuota.remaining <= 0 && (
+                <div className="p-3 rounded-lg bg-rose-950/30 border border-rose-500/40 text-[11px] text-rose-200 flex items-center justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <span>
+                      Remaining SMS balance is <strong className="text-white">0</strong>. Auto-Notify
+                      is paused until you add messages.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOpenAddSmsTrigger(t => t + 1)}
+                    className="px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+                  >
+                    Add Messages
+                  </button>
+                </div>
+              )}
+
               {/* Strict Anti-Spam Schedule Rule Notice */}
               <div className="p-3 rounded-lg bg-blue-500/10 border border-blue-500/20 text-[11px] text-blue-200 flex items-start gap-2">
                 <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />

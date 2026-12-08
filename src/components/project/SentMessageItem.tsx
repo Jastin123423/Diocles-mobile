@@ -124,6 +124,14 @@ export const SentMessageItem: React.FC<SentMessageItemProps> = ({
               </span>
             </>
           )}
+          {typeof record.smsUnitsUsed === 'number' && (
+            <>
+              <span className="text-slate-700">·</span>
+              <span className="text-slate-400 whitespace-nowrap">
+                {record.smsUnitsUsed} SMS used
+              </span>
+            </>
+          )}
         </div>
       </div>
 

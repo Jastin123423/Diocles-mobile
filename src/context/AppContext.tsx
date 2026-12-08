@@ -5,6 +5,7 @@ import { SyncService, SyncState } from '../services/syncService';
 import { CloudflareApi } from '../services/cloudflareApi';
 import { DebtService } from '../services/debtService';
 import { loadAutoNotifySettings, runAutoNotifyCheck } from '../services/debtAutoNotify';
+import { getSmsQuotaState, syncSmsQuotaFromServer } from '../services/smsQuotaService';
 import { User, Sale, ToastMessage, Shop } from '../types';
 import { getColorOption } from '../utils/colors';
 import { generateUUID } from '../utils/crypto';
@@ -268,10 +269,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Pull on login (if user logs in)
     if (currentUser) {
       pullCloudData(false);
+      syncSmsQuotaFromServer();
     }
 
     // Pull every 15 minutes
-    const interval = setInterval(() => pullCloudData(false), PULL_INTERVAL);
+    const interval = setInterval(() => {
+      pullCloudData(false);
+      syncSmsQuotaFromServer();
+    }, PULL_INTERVAL);
 
     return () => clearInterval(interval);
   }, [currentUser]);
@@ -282,6 +287,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const checkAutoNotify = async () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (getSmsQuotaState().remaining <= 0) return;
       const config = loadAutoNotifySettings();
       const allDebts = DebtService.getAllDebts(currentUser);
       const hasAnyCustomActive = allDebts.some(
@@ -321,6 +327,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pushPendingItems();
       // Pull on reconnect
       pullCloudData(true);
+      syncSmsQuotaFromServer();
     };
 
     const handleOffline = () => {

@@ -482,6 +482,25 @@ export class CloudflareApi {
   }
 
   // ==========================================
+  // SMS QUOTA / BALANCE API (Cloudflare D1)
+  // ==========================================
+
+  static async getSmsQuota(): Promise<{ success: boolean; quota: any }> {
+    return this.request('/sms-quota');
+  }
+
+  static async addSmsQuota(payload: {
+    amount: number;
+    note?: string;
+    userName?: string;
+  }): Promise<{ success: boolean; quota: any }> {
+    return this.request('/sms-quota', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // ==========================================
   // R2 FILE OPERATIONS
   // ==========================================
   

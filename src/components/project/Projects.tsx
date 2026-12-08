@@ -16,7 +16,15 @@ import {
 import { formatDateTime } from '../../utils/formatters';
 import { CloudflareApi } from '../../services/cloudflareApi';
 import { sendBulkSms } from '../../services/beemService';
+import {
+  calculateSmsParts,
+  estimateBulkSmsUnits,
+  getSmsPartBreakdown,
+  syncSmsQuotaFromServer,
+  useSmsQuota,
+} from '../../services/smsQuotaService';
 import { downloadProjectContactsPdf } from '../../services/pdfService';
+import { SmsBalancePage } from '../common/SmsQuotaPanel';
 import { SentMessageItem } from './SentMessageItem';
 import {
   FolderKanban,
@@ -43,6 +51,7 @@ import {
   Sparkles,
   ChevronDown,
   Phone,
+  Wallet,
 } from 'lucide-react';
 
 const PROJECTS_STORAGE_KEY = 'diocres_projects_v1';
@@ -212,7 +221,8 @@ type ActiveView =
       templateId?: string;
       sourceSentMessageId?: string;
       returnTo: ActiveView;
-    };
+    }
+  | { type: 'sms_balance'; returnTo: ActiveView; autoOpenAdd?: boolean };
 
 type ConfirmDialogState =
   | { kind: 'project'; project: Project }
@@ -233,6 +243,11 @@ interface ImportRowPreview {
 
 export const Projects: React.FC = () => {
   const { currentUser, dbState, addToast, logout } = useApp();
+  const smsQuota = useSmsQuota();
+
+  useEffect(() => {
+    syncSmsQuotaFromServer();
+  }, []);
 
   // Persisted state
   const [projects, setProjects] = useState<Project[]>(() =>
@@ -254,6 +269,10 @@ export const Projects: React.FC = () => {
     tab: 'projects',
     messagesSubTab: 'saved',
   });
+
+  const openBalancePage = (returnTo: ActiveView = view, autoOpenAdd = false) => {
+    setView({ type: 'sms_balance', returnTo, autoOpenAdd });
+  };
 
   // Sync & loading states
   const [loadingData, setLoadingData] = useState(false);
@@ -1559,6 +1578,16 @@ export const Projects: React.FC = () => {
       return;
     }
 
+    const validContacts = composerTargetProject.contacts.filter(c => validatePhone(c.phone));
+    if (validContacts.length === 0) {
+      addToast({
+        type: 'error',
+        title: 'No valid phone numbers',
+        description: 'This project has no valid Tanzania phone numbers to send to.',
+      });
+      return;
+    }
+
     if (alsoSaveTemplate) {
       handleSaveTemplate(false);
     }
@@ -1571,7 +1600,22 @@ export const Projects: React.FC = () => {
         projectId: composerTargetProject.id,
         sender: msgSender,
         body: formattedBody,
+        contactsPreview: validContacts.map(c => ({ name: c.name, phone: c.phone })),
+        projectName: composerTargetProject.name,
+        byUserName: currentUser?.name,
       });
+
+      if (res.quotaBlocked) {
+        addToast({
+          type: 'error',
+          title: 'SMS Balance Needed',
+          description:
+            res.error ||
+            'Remaining SMS messages reached 0. Click Add Messages to continue sending.',
+        });
+        openBalancePage(view, true);
+        return;
+      }
 
       if (res.success && res.stats) {
         const recipients: SentMessageRecipient[] = (res.results || []).map(r => ({
@@ -1588,6 +1632,8 @@ export const Projects: React.FC = () => {
             : res.stats.sent === 0
             ? 'FAILED'
             : 'PARTIAL';
+
+        const unitsUsed = res.smsUnitsUsed ?? 0;
 
         const newRecord: SentMessageRecord = {
           id: genId('sent'),
@@ -1606,6 +1652,7 @@ export const Projects: React.FC = () => {
           },
           recipients,
           retryCount: 0,
+          smsUnitsUsed: unitsUsed,
         };
 
         setSentMessages(prev => [newRecord, ...prev]);
@@ -1615,19 +1662,21 @@ export const Projects: React.FC = () => {
           addToast({
             type: 'success',
             title: 'Message delivered to all recipients',
-            description: `${res.stats.sent}/${res.stats.total} sent via ${msgSender}.`,
+            description: `${res.stats.sent}/${res.stats.total} sent via ${msgSender} (${unitsUsed} SMS ${
+              unitsUsed === 1 ? 'unit' : 'units'
+            } used).`,
           });
         } else if (res.stats.sent === 0) {
           addToast({
             type: 'error',
-            title: 'All deliveries failed',
-            description: `${res.stats.failed} failed. Review failed numbers below and retry.`,
+            title: 'All deliveries failed (0 SMS counted)',
+            description: `${res.stats.failed} failed. None were deducted from your SMS balance.`,
           });
         } else {
           addToast({
             type: 'info',
             title: 'Partial delivery completed',
-            description: `${res.stats.sent} sent, ${res.stats.failed} failed.`,
+            description: `${res.stats.sent} sent (${unitsUsed} SMS used), ${res.stats.failed} failed (not counted).`,
           });
         }
       } else {
@@ -1672,7 +1721,22 @@ export const Projects: React.FC = () => {
         body: preserveMessageArrangement(record.body),
         onlyContactIds,
         onlyPhones,
+        contactsPreview: failedRecipients.map(r => ({ name: r.name, phone: r.phone })),
+        projectName: record.projectName,
+        byUserName: currentUser?.name,
       });
+
+      if (res.quotaBlocked) {
+        addToast({
+          type: 'error',
+          title: 'SMS Balance Needed',
+          description:
+            res.error ||
+            'Remaining SMS messages reached 0. Click Add Messages to retry failed recipients.',
+        });
+        openBalancePage(view, true);
+        return;
+      }
 
       if (res.success && Array.isArray(res.results)) {
         const resultById = new Map<string, SentMessageRecipient>();
@@ -1726,27 +1790,31 @@ export const Projects: React.FC = () => {
               status,
               retryCount: (item.retryCount || 0) + 1,
               lastRetriedAt: new Date().toISOString(),
+              smsUnitsUsed: (item.smsUnitsUsed || 0) + (res.smsUnitsUsed || 0),
             };
           })
         );
 
+        const retryUnitsUsed = res.smsUnitsUsed ?? 0;
         if (stillFailed === 0) {
           addToast({
             type: 'success',
             title: 'All failed recipients delivered',
-            description: `${newlyDelivered} previously failed number${newlyDelivered === 1 ? '' : 's'} now delivered.`,
+            description: `${newlyDelivered} delivered (${retryUnitsUsed} SMS ${
+              retryUnitsUsed === 1 ? 'unit' : 'units'
+            } used).`,
           });
         } else if (newlyDelivered > 0) {
           addToast({
             type: 'info',
             title: 'Retry completed partially',
-            description: `${newlyDelivered} delivered, ${stillFailed} still failed.`,
+            description: `${newlyDelivered} delivered (${retryUnitsUsed} SMS used), ${stillFailed} still failed (not counted).`,
           });
         } else {
           addToast({
             type: 'error',
-            title: 'Retry failed',
-            description: `${stillFailed} recipient${stillFailed === 1 ? '' : 's'} still failed to deliver.`,
+            title: 'Retry failed (0 SMS counted)',
+            description: `${stillFailed} recipient${stillFailed === 1 ? '' : 's'} still failed. Balance unchanged.`,
           });
         }
       } else {
@@ -2084,20 +2152,28 @@ export const Projects: React.FC = () => {
       : 'Compose Message';
 
     const normalizedPreviewBody = preserveMessageArrangement(msgBody);
-    const charCount = normalizedPreviewBody.length;
-    const smsParts = charCount === 0 ? 0 : Math.ceil(charCount / 160);
+    const partBreakdown = getSmsPartBreakdown(normalizedPreviewBody);
+    const charCount = partBreakdown.chars;
+    const smsParts = partBreakdown.parts;
     const sampleName =
       composerTargetProject?.contacts[0]?.name.trim().split(' ')[0] || 'Juma';
     const livePreview = normalizedPreviewBody.trim()
       ? normalizedPreviewBody.replace(/\{name\}/gi, sampleName)
       : '';
 
-    const targetValidCount = composerTargetProject
-      ? composerTargetProject.contacts.filter(c => validatePhone(c.phone)).length
-      : 0;
+    const validTargetContacts = composerTargetProject
+      ? composerTargetProject.contacts.filter(c => validatePhone(c.phone))
+      : [];
+    const targetValidCount = validTargetContacts.length;
     const targetInvalidCount = composerTargetProject
       ? composerTargetProject.contacts.length - targetValidCount
       : 0;
+
+    const bulkEstimate = estimateBulkSmsUnits(normalizedPreviewBody, validTargetContacts);
+    const isQuotaExhausted = smsQuota.remaining <= 0;
+    const isQuotaInsufficient =
+      bulkEstimate.totalUnits > 0 && smsQuota.remaining < bulkEstimate.totalUnits;
+    const isSendBlockedByQuota = isQuotaExhausted || isQuotaInsufficient;
 
     return (
       <div className="flex-1 flex flex-col h-full overflow-hidden bg-slate-950 text-slate-100">
@@ -2136,7 +2212,12 @@ export const Projects: React.FC = () => {
             <button
               type="button"
               onClick={() => handleSendMessageNow(isEditingTemplate || isCreatingTemplate)}
-              disabled={isSendingNow || !composerTargetProject || composerTargetProject.contacts.length === 0}
+              disabled={
+                isSendingNow ||
+                !composerTargetProject ||
+                composerTargetProject.contacts.length === 0 ||
+                isSendBlockedByQuota
+              }
               className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition disabled:opacity-50"
             >
               {isSendingNow ? (
@@ -2293,15 +2374,70 @@ export const Projects: React.FC = () => {
                   <code className="text-slate-200 font-mono">{'{name}'}</code> for first name.
                 </span>
                 <span className={charCount > 900 ? 'text-amber-400 font-medium' : ''}>
-                  {charCount}/1000 chars · {smsParts} SMS {smsParts === 1 ? 'part' : 'parts'}
+                  {charCount}/1000 chars ·{' '}
+                  <strong className="text-slate-200">
+                    {smsParts} SMS {smsParts === 1 ? 'part' : 'parts'}
+                  </strong>
+                  {charCount > 0 && (
+                    <span className="text-slate-500">
+                      {' '}
+                      (tier max {partBreakdown.currentTierMax})
+                    </span>
+                  )}
                 </span>
               </div>
+
+              {/* Smart Multi-Recipient SMS Cost Estimate */}
+              {composerTargetProject && charCount > 0 && (
+                <div
+                  className={`mt-2.5 px-3.5 py-2.5 rounded-lg border text-xs tabular-nums flex flex-wrap items-center justify-between gap-2 ${
+                    isSendBlockedByQuota
+                      ? 'bg-rose-950/25 border-rose-500/40 text-rose-200'
+                      : 'bg-slate-900/60 border-slate-800 text-slate-300'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span>
+                      Estimated send cost:{' '}
+                      <strong className="text-white">
+                        {bulkEstimate.totalUnits.toLocaleString()} SMS{' '}
+                        {bulkEstimate.totalUnits === 1 ? 'unit' : 'units'}
+                      </strong>
+                    </span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-slate-400">
+                      {targetValidCount} valid {targetValidCount === 1 ? 'recipient' : 'recipients'}
+                      {bulkEstimate.minParts !== bulkEstimate.maxParts
+                        ? ` (${bulkEstimate.minParts}–${bulkEstimate.maxParts} parts/person)`
+                        : ` × ${bulkEstimate.maxParts || smsParts} ${
+                            (bulkEstimate.maxParts || smsParts) === 1 ? 'part' : 'parts'
+                          }`}
+                    </span>
+                  </div>
+                  <div className="font-semibold">
+                    {isQuotaExhausted ? (
+                      <span className="text-rose-400">0 SMS left — Add messages to send</span>
+                    ) : isQuotaInsufficient ? (
+                      <span className="text-rose-400">
+                        Need {(bulkEstimate.totalUnits - smsQuota.remaining).toLocaleString()} more
+                        SMS
+                      </span>
+                    ) : (
+                      <span className="text-emerald-400">
+                        {(smsQuota.remaining - bulkEstimate.totalUnits).toLocaleString()} left after
+                        send
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Action Bar */}
             <div className="pt-4 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <span className="text-xs text-slate-500">
-                Direct immediate send via Beem SMS.
+                1–160 chars = 1 SMS · 161–306 = 2 · 307–459 = 3 · 460–612 = 4. Failed sends are not
+                counted.
               </span>
 
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
@@ -2313,29 +2449,40 @@ export const Projects: React.FC = () => {
                   <Save className="w-3.5 h-3.5" />
                   {isEditingTemplate ? 'Save Message Changes' : 'Save Message Only'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleSendMessageNow(isEditingTemplate || isCreatingTemplate)}
-                  disabled={
-                    isSendingNow ||
-                    !composerTargetProject ||
-                    composerTargetProject.contacts.length === 0
-                  }
-                  className="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition disabled:opacity-50"
-                >
-                  {isSendingNow ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Send className="w-3.5 h-3.5" />
-                  )}
-                  {isSendingNow
-                    ? 'Dispatching SMS...'
-                    : isEditAndResend
-                    ? `Resend to ${composerTargetProject?.contacts.length || 0} Contacts`
-                    : isEditingTemplate
-                    ? `Save & Send (${composerTargetProject?.contacts.length || 0})`
-                    : `Send Now (${composerTargetProject?.contacts.length || 0})`}
-                </button>
+                {isSendBlockedByQuota ? (
+                  <button
+                    type="button"
+                    onClick={() => openBalancePage(view, true)}
+                    className="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Messages to Send
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleSendMessageNow(isEditingTemplate || isCreatingTemplate)}
+                    disabled={
+                      isSendingNow ||
+                      !composerTargetProject ||
+                      composerTargetProject.contacts.length === 0
+                    }
+                    className="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition disabled:opacity-50"
+                  >
+                    {isSendingNow ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    {isSendingNow
+                      ? 'Dispatching SMS...'
+                      : isEditAndResend
+                      ? `Resend to ${composerTargetProject?.contacts.length || 0} Contacts`
+                      : isEditingTemplate
+                      ? `Save & Send (${composerTargetProject?.contacts.length || 0})`
+                      : `Send Now (${composerTargetProject?.contacts.length || 0})`}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2975,7 +3122,19 @@ export const Projects: React.FC = () => {
   }
 
   // =========================================================================
-  // VIEW 4: HOME (PROJECTS & MESSAGES FEED)
+  // VIEW 4: FULL-SCREEN SMS BALANCE PAGE
+  // =========================================================================
+  if (view.type === 'sms_balance') {
+    return (
+      <SmsBalancePage
+        onBack={() => setView(view.returnTo)}
+        autoOpenAdd={view.autoOpenAdd}
+      />
+    );
+  }
+
+  // =========================================================================
+  // VIEW 5: HOME (PROJECTS & MESSAGES FEED)
   // =========================================================================
   const homeTab = view.type === 'home' ? view.tab : 'projects';
   const messagesSubTab = view.type === 'home' ? view.messagesSubTab : 'saved';
@@ -3019,6 +3178,27 @@ export const Projects: React.FC = () => {
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openBalancePage(view)}
+            className={`px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums transition ${
+              smsQuota.remaining <= 0
+                ? 'bg-rose-950/30 border-rose-500/40 text-rose-300 hover:bg-rose-950/50'
+                : 'bg-slate-900 border-slate-800 text-slate-200 hover:bg-slate-800 hover:text-white'
+            }`}
+            title={`SMS Balance: ${smsQuota.remaining.toLocaleString()} remaining`}
+          >
+            <Wallet
+              className={`w-3.5 h-3.5 shrink-0 ${
+                smsQuota.remaining <= 0
+                  ? 'text-rose-400'
+                  : smsQuota.remaining <= 20
+                  ? 'text-amber-400'
+                  : 'text-emerald-400'
+              }`}
+            />
+            <span>Balance</span>
           </button>
           <button
             type="button"
@@ -3406,7 +3586,10 @@ export const Projects: React.FC = () => {
                               <span className="text-slate-600">·</span>
                               <span>{formatDateTime(template.updatedAt)}</span>
                               <span className="text-slate-600">·</span>
-                              <span>{template.body.length} chars</span>
+                              <span>
+                                {template.body.length} chars ({calculateSmsParts(template.body)}{' '}
+                                SMS)
+                              </span>
                             </div>
                           </div>
 

@@ -291,6 +291,7 @@ export interface BusinessSettings {
   debtAutoNotifyFrequency?: DebtAutoNotifyFrequency;
   debtAutoNotifySender?: BeemSender;
   debtAutoNotifyLastRunAt?: string;
+  smsQuota?: SmsQuotaState;
 }
 
 export interface AuditLog {
@@ -427,6 +428,7 @@ export interface DebtReminderLog {
   error?: string;
   sentBy?: string;
   source?: 'MANUAL' | 'AUTO';
+  smsParts?: number;
 }
 
 export interface DebtRecord {
@@ -597,5 +599,43 @@ export interface SentMessageRecord {
   recipients: SentMessageRecipient[];
   retryCount?: number;
   lastRetriedAt?: string;
+  smsUnitsUsed?: number;
 }
+
+// ==========================================
+// 4. SMS CREDITS / QUOTA TRACKING
+// ==========================================
+export type SmsQuotaSource = 'BULK_PROJECT' | 'DEBT_MANUAL' | 'DEBT_AUTO';
+
+export interface SmsQuotaTopUp {
+  id: string;
+  amount: number;
+  addedAt: string;
+  addedById?: string;
+  addedByName?: string;
+  note?: string;
+}
+
+export interface SmsQuotaUsageEntry {
+  id: string;
+  units: number;            // Delivered SMS parts deducted (0 if all failed)
+  recipientsSent: number;   // Successfully delivered recipients
+  recipientsFailed: number; // Failed recipients (strictly NOT counted against balance)
+  partsPerMessage: number;  // Parts for base message (or max parts in bulk)
+  source: SmsQuotaSource;
+  label: string;
+  createdAt: string;
+  byUserName?: string;
+}
+
+export interface SmsQuotaState {
+  totalAdded: number;       // Cumulative SMS credits ever added
+  totalUsed: number;        // Cumulative delivered SMS parts used
+  remaining: number;        // Math.max(0, totalAdded - totalUsed)
+  failedNotCounted: number; // Cumulative failed deliveries excluded from usage
+  updatedAt: string;
+  topUps: SmsQuotaTopUp[];
+  recentUsage: SmsQuotaUsageEntry[];
+}
+
 
